@@ -231,21 +231,37 @@ def _calc_snapshot(
     name: str = "",
     unit: str = "",
 ) -> Optional[IndexSnapshot]:
-    if df is None or len(df) < 20:
+    if df is None or df.empty or "Close" not in df.columns:
         return None
-    close = df["Close"]
+
+    # 清洗掉 Close 为 NaN 或非正值的非交易日脏数据
+    valid_df = df.dropna(subset=["Close"])
+    valid_df = valid_df[valid_df["Close"] > 0]
+    if len(valid_df) < 20:
+        return None
+
+    close = valid_df["Close"]
     today_close = float(close.iloc[-1])
     prev_close = float(close.iloc[-2])
-    change_1d = (today_close - prev_close) / prev_close * 100 if prev_close > 0 else 0.0
+
+    if pd.isna(today_close) or pd.isna(prev_close) or prev_close <= 0:
+        return None
+
+    change_1d = (today_close - prev_close) / prev_close * 100
 
     c5 = float(close.iloc[-6]) if len(close) >= 6 else prev_close
-    change_5d = (today_close - c5) / c5 * 100 if c5 > 0 else 0.0
+    change_5d = (today_close - c5) / c5 * 100 if (c5 > 0 and pd.notna(c5)) else 0.0
 
-    ma20 = float(close.rolling(20).mean().iloc[-1])
-    ma50 = float(close.rolling(50).mean().iloc[-1]) if len(close) >= 50 else ma20
+    ma20_val = close.rolling(20).mean().iloc[-1]
+    if pd.isna(ma20_val) or ma20_val <= 0:
+        return None
+    ma20 = float(ma20_val)
 
-    dist_ma20 = (today_close - ma20) / ma20 * 100 if ma20 > 0 else 0.0
-    dist_ma50 = (today_close - ma50) / ma50 * 100 if ma50 > 0 else 0.0
+    ma50_val = close.rolling(50).mean().iloc[-1] if len(close) >= 50 else ma20
+    ma50 = float(ma50_val) if pd.notna(ma50_val) and ma50_val > 0 else ma20
+
+    dist_ma20 = (today_close - ma20) / ma20 * 100
+    dist_ma50 = (today_close - ma50) / ma50 * 100
 
     # 14-period RSI
     delta = close.diff()
@@ -255,7 +271,8 @@ def _calc_snapshot(
     avg_loss = loss.ewm(alpha=1.0 / 14, adjust=False).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
     rsi_s = 100.0 - (100.0 / (1.0 + rs))
-    rsi14 = float(rsi_s.fillna(50.0).iloc[-1])
+    rsi14_val = rsi_s.fillna(50.0).iloc[-1]
+    rsi14 = float(rsi14_val) if pd.notna(rsi14_val) else 50.0
 
     return IndexSnapshot(
         symbol=symbol,

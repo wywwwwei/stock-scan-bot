@@ -74,7 +74,7 @@ class YahooBatchPrefilterDataSource:
             try:
                 df = yf.download(
                     tickers=" ".join(batch),
-                    period="2d",
+                    period="5d",
                     interval="1d",
                     group_by="ticker",
                     auto_adjust=False,
@@ -119,23 +119,29 @@ class YahooBatchPrefilterDataSource:
         out: Dict[str, pd.Series],
     ) -> None:
         """
-        从 yf.download 的结果中，提取每个 symbol 的上一交易日数据
+        从 yf.download 的结果中，提取每个 symbol 的最新有效交易日数据
         """
         for symbol in batch:
             try:
                 if symbol not in df.columns.get_level_values(0):
                     continue
 
-                sub = df[symbol].dropna(how="all")
-                if len(sub) < 2:
+                sub = df[symbol].dropna(subset=["Close"])
+                sub = sub[sub["Close"] > 0]
+                if sub.empty:
                     continue
 
-                bar = sub.iloc[-2]  # 上一个完整交易日
+                bar = sub.iloc[-1]  # 最新有效交易日
+                close_val = float(bar["Close"])
+                vol_val = float(bar["Volume"]) if "Volume" in bar and pd.notna(bar["Volume"]) else 0.0
+
+                if pd.isna(close_val) or pd.isna(vol_val):
+                    continue
 
                 out[symbol] = pd.Series(
                     {
-                        FieldKey.CLOSE.value: bar["Close"],
-                        FieldKey.VOLUME.value: bar["Volume"],
+                        FieldKey.CLOSE.value: close_val,
+                        FieldKey.VOLUME.value: vol_val,
                     }
                 )
 

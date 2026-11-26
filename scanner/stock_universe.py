@@ -48,24 +48,30 @@ def clean_nasdaq_symbols(df: pd.DataFrame) -> List[str]:
     if not INCLUDE_ETFS and "ETF" in df.columns:
         df = df[df["ETF"].astype(str).str.strip().str.upper() != "Y"]
 
-    # 3. 基于 Security Name 过滤权证、认股权、单位及优先股
+    # 3. 基于 Security Name 过滤权证、认股权、单位、债券及优先股等衍生品种
     if "Security Name" in df.columns:
         name_series = df["Security Name"].astype(str).str.lower()
         exclude_patterns = [
-            r"\bwarrant\b",
+            r"\bwarrants?\b",
             r"\brights?\b",
             r"\bunits?\b",
             r"\bpreferred\b",
-            r"\bdebenture\b",
+            r"\bdebentures?\b",
+            r"\bnotes?\b",
+            r"\bbonds?\b",
+            r"\bdue \d{4}\b",
+            r"%\s*(?:subordinated|convertible|senior)",
         ]
         combined_pattern = "|".join(exclude_patterns)
         df = df[~name_series.str.contains(combined_pattern, regex=True, na=False)]
 
-    # 4. 基于代码特征过滤（5位以 W/R/U 结尾的权证/认股权/单位，或带非字母符号）
+    # 4. 基于代码特征过滤（5位以衍生品标识结尾的代码：W/R/U/Z/L/P/O/N/M/K/J/V 等）
     symbol_series = df["Symbol"].astype(str).str.strip()
     is_alpha = symbol_series.str.isalpha()
     is_derivative_suffix = (symbol_series.str.len() == 5) & (
-        symbol_series.str.upper().str.endswith(("W", "R", "U"))
+        symbol_series.str.upper().str.endswith(
+            ("W", "R", "U", "Z", "L", "P", "O", "N", "M", "K", "J", "V")
+        )
     )
 
     df = df[is_alpha & (~is_derivative_suffix)]
@@ -229,8 +235,14 @@ def passes_basic_prefilter(
     if bar is None or bar.empty:
         return False
 
+    if FieldKey.CLOSE.value not in bar or FieldKey.VOLUME.value not in bar:
+        return False
+
     close = bar[FieldKey.CLOSE.value]
     volume = bar[FieldKey.VOLUME.value]
+
+    if pd.isna(close) or pd.isna(volume) or close <= 0 or volume < 0:
+        return False
 
     if close < min_close_price:
         return False

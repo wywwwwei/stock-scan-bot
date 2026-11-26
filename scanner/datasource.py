@@ -7,58 +7,6 @@ from utils.rate_limiter import RateLimiter
 from utils.request_stat import RequestStats
 
 
-def _patch_yfinance_crumb() -> None:
-    """
-    修复 yfinance 官方库在抓取 crumb 时的缺陷：
-    1. 默认 User-Agent (Chrome 39) 过于陈旧，极易被 Yahoo 边缘节点 429 拦截；
-    2. 原逻辑在遇到 429 时会将 "Edge: Too Many Requests" 文本误存为 crumb，
-       导致后续所有请求拼接 ?crumb=Edge... 全面报错 429 / JSONDecodeError；
-    3. 修复方案：优先通过 fc.yahoo.com 注入有效 Cookie，并通过 query2 节点获取合法 crumb，
-       校验状态码与内容，杜绝无效 429 文本注入。
-    """
-    try:
-        import yfinance.data as yfd
-
-        original_get_crumb = yfd.YfData._get_crumb_basic
-
-        def safe_get_cookie_and_crumb_basic(self, proxy=None, timeout=30):
-            if self._crumb is not None and not str(self._crumb).startswith(("Edge:", "Too Many", "<")):
-                return self._cookie, self._crumb
-
-            headers = {
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-                )
-            }
-            self.user_agent_headers = headers
-
-            try:
-                self._session.get("https://fc.yahoo.com", headers=headers, timeout=timeout, proxies=proxy)
-                r2 = self._session.get(
-                    "https://query2.finance.yahoo.com/v1/test/getcrumb",
-                    headers=headers,
-                    timeout=timeout,
-                    proxies=proxy,
-                )
-                if r2.status_code == 200 and r2.text and not r2.text.startswith(("Edge:", "Too Many", "<")):
-                    self._crumb = r2.text.strip()
-                    self._cookie = list(self._session.cookies)[0] if self._session.cookies else None
-                    return self._cookie, self._crumb
-            except Exception:
-                pass
-
-            return original_get_crumb(self, proxy, timeout)
-
-        yfd.YfData._get_cookie_and_crumb_basic = safe_get_cookie_and_crumb_basic
-    except Exception as e:
-        print(f"[WARN] yfinance crumb 增强补丁应用失败: {e}")
-
-
-# 初始化加载补丁
-_patch_yfinance_crumb()
-
-
 class YahooFinanceDataSource:
     """
     yfinance 数据访问层

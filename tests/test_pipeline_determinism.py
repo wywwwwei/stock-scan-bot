@@ -21,8 +21,8 @@ from tests.fixtures.market_data.generators import (
 
 
 class TestPipelineDeterminismAndInvariants(unittest.TestCase):
-    def test_a06_request_planner_skips_260d_when_no_strategy_declares_long_features(self):
-        """A06: 若只启用 60 日策略（如 VolatilityExpansionStrategy，未声明 MA200），绝不触发 260 日请求。"""
+    def test_request_planner_skips_260d_when_no_strategy_declares_long_features(self):
+        """若只启用 60 日策略（如 VolatilityExpansionStrategy，未声明 MA200），绝不触发 260 日请求。"""
         plan = RequestPlanner().compile_profile_plan(
             STANDARD_EQUITY_PROFILE,
             [VolatilityExpansionStrategy().manifest],
@@ -58,8 +58,8 @@ class TestPipelineDeterminismAndInvariants(unittest.TestCase):
         for _, _, days in ds.call_log:
             self.assertLessEqual(days, 70)
 
-    def test_a07_a08_fallback_budget_stops_storm_and_reports_incomplete_not_zero_hits(self):
-        """A07 / A08: 整批超时或 fallback 超预算后停止并标记 partial=True，报告显式提示 INCOMPLETE 而不伪装成完整 0 命中。"""
+    def test_fallback_budget_stops_storm_and_reports_incomplete_not_zero_hits(self):
+        """整批超时或 fallback 超预算后停止并标记 partial=True，报告显式提示 INCOMPLETE 而不伪装成完整 0 命中。"""
         as_of = date(2026, 12, 14)
         obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
         data = {f"SYM{i}": make_breakout_fixture(as_of, n_days=90) for i in range(6)}
@@ -86,8 +86,8 @@ class TestPipelineDeterminismAndInvariants(unittest.TestCase):
         self.assertIn("INCOMPLETE / PARTIAL SCAN WARNING", html)
         self.assertIn("INCOMPLETE / PARTIAL SCAN", text)
 
-    def test_a09_candidate_ranking_independent_of_thread_completion_order(self):
-        """A09 / B10: 随机打乱 Decision 到达顺序（模拟并发线程完成顺序），Top N 与顺序必须 100% 一致。"""
+    def test_candidate_ranking_independent_of_thread_completion_order(self):
+        """随机打乱 Decision 到达顺序（模拟并发线程完成顺序），Top N 与顺序必须 100% 一致。"""
         as_of = date(2026, 12, 14)
         base_decisions = [
             StrategyDecision(
@@ -126,8 +126,8 @@ class TestPipelineDeterminismAndInvariants(unittest.TestCase):
             got = [c.symbol for c in ranker.rank(shuffled)]
             self.assertEqual(got, baseline)
 
-    def test_a10_and_b11_ai_does_not_own_ranking_and_prompt_forbids_fabricating_yields(self):
-        """A10 / B11: 关闭 AI 不改变候选与排序；Prompt 明确禁止在只有债券 ETF 价格时编造收益率买入锚点。"""
+    def test_ai_does_not_own_ranking_and_prompt_forbids_fabricating_yields(self):
+        """关闭 AI 不改变候选与排序；Prompt 明确禁止在只有债券 ETF 价格时编造收益率买入锚点。"""
         as_of = date(2026, 12, 14)
         obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
         bull_regime = MarketRegimeResult(
@@ -161,7 +161,7 @@ class TestPipelineDeterminismAndInvariants(unittest.TestCase):
         self.assertEqual(len(rep.standard_candidates), 1)
         self.assertEqual(rep.standard_candidates[0].symbol, "SQZ1")
 
-        # 验证 Prompt 边界与确定性上下文 (B11)
+        # 验证 Prompt 边界与确定性上下文
         prompt = build_system_prompt()
         self.assertIn("数据不足", prompt)
         self.assertIn("绝不允许编造具体收益率", prompt)

@@ -11,8 +11,8 @@ from strategy.base import BaseStrategy
 
 class MomentumBreakoutStrategy(BaseStrategy):
     """
-    策略族 2：Momentum Breakout (重构原 NewHighBreakoutStrategy)
-    修复 B05 / B12 / M06 / M12 / M17：
+    Momentum Breakout（主升趋势新高突破策略）
+    核心特性：
     - minimum_history_days=61 / preferred_history_days=251，60~250 日次新股可正常进入 ATH 分支；
     - 吸收量能扩张特征 (VOL_RATIO_50) 与相对强度 (REL_STRENGTH_SCORE) 评分；
     - 加入跳空过度追高过滤 (max_gap_pct)；
@@ -129,7 +129,7 @@ class MomentumBreakoutStrategy(BaseStrategy):
         mom_score = min(35.0, change_pct * 4.0)
         total_score = round(min(100.0, vol_score + rs_score + mom_score), 2)
 
-        # 真实结构失效位：突破平台颈线 / 当日突破阳线低点 + ATR 缓冲 (M17)
+        # 真实结构失效位：突破平台颈线 / 当日突破阳线低点 + ATR 缓冲
         atr_val = float(atr14) if (atr14 is not None and not pd.isna(atr14) and float(atr14) > 0) else today_close * 0.025
         invalidation = min(past_max_high, today_low)
         initial_stop = round(max(today_close * 0.90, invalidation - 0.5 * atr_val), 2)

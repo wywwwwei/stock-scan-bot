@@ -9,7 +9,7 @@ from scanner.models.profile import ProfileId
 @dataclass(frozen=True)
 class CandidateScore:
     """
-    跨策略去重、确定性排序后的最终候选对象 (M18 / A09 / A14)。
+    跨策略去重、确定性排序后的最终候选对象。
     同一股票在同一 Profile 内最多出现一次，保留全部命中的策略原因与真实结构止损位。
     """
 
@@ -38,10 +38,10 @@ class CandidateScore:
 
 class CandidateRanker:
     """
-    Profile 隔离的确定性聚合与排序器 (B10 / M18 / A09 / A14)：
-    - 严格拒绝其他 Profile 的 Decision (A14)；
+    Profile 隔离的确定性聚合与排序器：
+    - 严格拒绝其他 Profile 的 Decision；
     - 同一股票多策略命中合并为单一 CandidateScore（仅对独立正交策略族给予有限多族确认加分，不重复占用 Top N 名额）；
-    - 固定排序键 (-round(total_score, 6), symbol)，彻底消除多线程完成顺序导致的不稳定性 (A09)；
+    - 固定排序键 (-round(total_score, 6), symbol)，消除多线程完成顺序导致的不稳定性；
     - 支持按策略族配额 (max_per_family) 与行业上限 (max_per_sector) 截取 Top N。
     """
 
@@ -68,7 +68,7 @@ class CandidateRanker:
             if d.profile_id != self.profile_id:
                 raise ValueError(
                     f"CandidateRanker[{self.profile_id}] refused decision for "
-                    f"'{d.symbol}' with profile_id='{d.profile_id}' (A14)"
+                    f"'{d.symbol}' with profile_id='{d.profile_id}'"
                 )
             if not d.matched:
                 continue
@@ -79,13 +79,13 @@ class CandidateRanker:
                 or not d.evidence
             ):
                 raise ValueError(
-                    f"CandidateRanker refused untraceable decision for '{d.symbol}' ({d.strategy_id}) (A12)"
+                    f"CandidateRanker refused untraceable decision for '{d.symbol}' ({d.strategy_id})"
                 )
             grouped.setdefault(d.symbol, []).append(d)
 
         candidates: List[CandidateScore] = []
         for sym in sorted(grouped.keys()):
-            # 按确定性键排内部决策，确保 primary_decision 绝不依赖线程完成顺序 (A09)
+            # 按确定性键排内部决策，确保 primary_decision 不依赖线程完成顺序
             sym_decisions = sorted(
                 grouped[sym],
                 key=lambda x: (-round(x.total_score, 6), x.strategy_id, x.family),
@@ -135,7 +135,7 @@ class CandidateRanker:
                 )
             )
 
-        # 全局确定性排序：score DESC, symbol ASC (A09 / B10)
+        # 全局确定性排序：score DESC, symbol ASC
         candidates.sort(key=lambda c: (-round(c.total_score, 6), c.symbol))
 
         # 应用策略族配额与行业集中度上限

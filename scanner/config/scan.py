@@ -14,10 +14,10 @@ from strategy.standard.ttm_squeeze import VolatilityExpansionStrategy
 # 业务扫描配置（按 Profile 隔离：默认仅启用 5 个正交正常股策略族，仙股实验分支默认关闭）
 # ==============================================================================
 
-# 强制统一复权口径 ("auto_adjusted" | "raw")，批量/单股回退/预过滤全部共用 (M02 / A02)
+# 强制统一复权口径 ("auto_adjusted" | "raw")，批量/单股回退/预过滤全部共用
 ADJUSTMENT_MODE: AdjustmentMode = "auto_adjusted"
 
-# ===== 正常股默认策略族（5 个正交策略族，M11~M14）=====
+# ===== 正常股默认策略族（5 个正交策略族）=====
 STANDARD_STRATEGIES = [
     QualityGrowthTrendStrategy(),
     MomentumBreakoutStrategy(),
@@ -29,7 +29,7 @@ STANDARD_STRATEGIES = [
 # 向后兼容别名
 EXECUTE_STRATEGIES = STANDARD_STRATEGIES
 
-# ===== 仙股实验分支（默认关闭，仅在显式开启且具备完整风险数据时运行，M07 / M15）=====
+# ===== 仙股实验分支（默认关闭，仅在显式开启且具备完整风险数据时运行）=====
 ENABLE_MICROCAP_EXPERIMENTAL: bool = (
     os.getenv("ENABLE_MICROCAP_EXPERIMENTAL", "false").lower() == "true"
 )
@@ -60,7 +60,7 @@ SCAN_MAX_WORKERS: int = 8
 YF_MAX_CALLS_PER_SEC: int = 4
 MAX_BATCH_CONCURRENCY: int = 2
 
-# ===== 单次 Run 硬请求预算 (M22 / A07) =====
+# ===== 单次 Run 硬请求预算 =====
 DEFAULT_REQUEST_BUDGET = RequestBudget(
     max_batch_requests=250,
     max_fallback_requests=40,

@@ -12,7 +12,7 @@ from utils.request_stat import RequestStats
 
 class MicrocapRiskDataProvider:
     """
-    仙股实验分支专属风险数据提供器 (M15 / A15 / Section 6.3)：
+    仙股实验分支专属风险数据提供器：
     - 负责获取 bid/ask spread、free float、增发、反向拆股、停牌与事件状态；
     - 拥有独立限流桶与 max_microcap_enrichment_requests 独立预算，耗尽绝不拖垮 standard 扫描；
     - 严禁在缺少字段时推断为“低风险”，缺任意字段均返回 None 交由 MicrocapEligibilityGate Fail Closed。
@@ -77,7 +77,7 @@ class MicrocapRiskDataProvider:
             self._limiter.acquire()
             t1 = time.perf_counter()
 
-            # 在未接入专业微盘公司行动/盘口供应商时，显式返回缺失字段快照，确保 Fail Closed (A15)
+            # 在未接入专业微盘公司行动/盘口供应商时，显式返回缺失字段快照，确保 Fail Closed
             snap = MicrocapRiskSnapshot(
                 symbol=sym,
                 bid_ask_spread_pct=None,

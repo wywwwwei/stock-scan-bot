@@ -31,7 +31,7 @@ def _parse_date_safe(val: object) -> Optional[date]:
 
 class FundamentalsProvider:
     """
-    独立基本面数据提供器 (B09 / M16 / A04)：
+    独立基本面数据提供器：
     - 仅由 Orchestrator / StagedPipeline 在 Stage D 为少量候选调用，Strategy 禁止直接触发网络请求；
     - 拥有独立 RateLimiter 与 RequestBudget.max_fundamental_requests 硬预算；
     - 仅在单轮运行内使用线程安全内存字典去重，绝不写跨 Run 伪持久 JSON 文件；
@@ -44,6 +44,7 @@ class FundamentalsProvider:
         budget: Optional[RequestBudget] = None,
         offline_snapshots: Optional[Dict[str, FundamentalSnapshot]] = None,
         offline_only: bool = False,
+        max_consecutive_auth_failures: int = 5,
     ) -> None:
         self._limiter = RateLimiter(1, 1.0 / max(1, max_calls_per_sec))
         self.budget = budget or RequestBudget()
@@ -51,9 +52,49 @@ class FundamentalsProvider:
         self._lock = threading.Lock()
         self._memory_cache: Dict[str, FundamentalSnapshot] = dict(offline_snapshots or {})
         self.offline_only = offline_only
+        self.max_consecutive_auth_failures = max(1, int(max_consecutive_auth_failures))
         self.requests_used: int = 0
         self.in_run_reuses: int = 0
         self.budget_exhausted: bool = False
+        self.auth_blocked: bool = False
+        self._consecutive_auth_failures: int = 0
+
+    @staticmethod
+    def _has_fundamental_payload(info: Dict[str, object]) -> bool:
+        if not info or not isinstance(info, dict):
+            return False
+        mcap = info.get("marketCap")
+        if mcap is not None and float(mcap or 0.0) > 0:
+            return True
+        for key in (
+            "revenueGrowth",
+            "earningsGrowth",
+            "returnOnEquity",
+            "operatingMargins",
+            "freeCashflow",
+        ):
+            if info.get(key) is not None:
+                return True
+        return False
+
+    def _record_auth_failure(self) -> bool:
+        with self._lock:
+            self._consecutive_auth_failures += 1
+            if (
+                not self.auth_blocked
+                and self._consecutive_auth_failures >= self.max_consecutive_auth_failures
+            ):
+                self.auth_blocked = True
+                print(
+                    f"[WARN] FundamentalsProvider 连续 {self._consecutive_auth_failures} 次遭遇 "
+                    f"401/空响应，已触发熔断并跳过本轮剩余基本面请求。"
+                )
+                return True
+            return self.auth_blocked
+
+    def _reset_auth_failures(self) -> None:
+        with self._lock:
+            self._consecutive_auth_failures = 0
 
     def _consume_budget(self) -> bool:
         with self._lock:
@@ -107,6 +148,14 @@ class FundamentalsProvider:
                 message="Offline mode enabled and symbol not in offline snapshots",
             )
 
+        if self.auth_blocked:
+            return None, DataError(
+                symbol=symbol,
+                stage="fundamentals",
+                code="FUNDAMENTAL_PROVIDER_UNAVAILABLE",
+                message="Fundamentals provider circuit-broken after consecutive 401/empty responses",
+            )
+
         if not self._consume_budget():
             return None, DataError(
                 symbol=symbol,
@@ -127,6 +176,15 @@ class FundamentalsProvider:
 
             info = yf.Ticker(symbol).info or {}
             t2 = time.perf_counter()
+
+            if not self._has_fundamental_payload(info):
+                self._record_auth_failure()
+                return None, DataError(
+                    symbol=symbol,
+                    stage="fundamentals",
+                    code="FUNDAMENTAL_AUTH_OR_EMPTY",
+                    message="Yahoo ticker.info returned empty or unauthorized payload",
+                )
 
             mcap = float(info.get("marketCap") or 0.0)
             rev_growth = float(info.get("revenueGrowth") or 0.0)
@@ -159,7 +217,8 @@ class FundamentalsProvider:
 
             with self._lock:
                 self._memory_cache[symbol] = snap
-            success = mcap > 0
+            success = True
+            self._reset_auth_failures()
             self._limiter.on_success()
             return snap, None
 
@@ -168,8 +227,22 @@ class FundamentalsProvider:
             msg = str(e).lower()
             is_429 = "429" in msg or "too many requests" in msg
             is_timeout = "timeout" in msg
+            is_auth = (
+                "401" in msg
+                or "unauthorized" in msg
+                or "invalid crumb" in msg
+                or "unable to access this feature" in msg
+            )
             if is_429 or is_timeout:
                 self._limiter.on_rate_limit()
+            if is_auth:
+                self._record_auth_failure()
+                return None, DataError(
+                    symbol=symbol,
+                    stage="fundamentals",
+                    code="FUNDAMENTAL_AUTH_OR_EMPTY",
+                    message=str(e),
+                )
             return None, DataError(
                 symbol=symbol,
                 stage="fundamentals",
@@ -208,7 +281,13 @@ class FundamentalsProvider:
                 out[sym] = snap
             if err is not None:
                 errors.append(err)
-                if err.code == "FUNDAMENTAL_BUDGET_EXHAUSTED":
+                if err.code in (
+                    "FUNDAMENTAL_BUDGET_EXHAUSTED",
+                    "FUNDAMENTAL_PROVIDER_UNAVAILABLE",
+                ):
                     partial = True
+
+        if self.auth_blocked:
+            partial = True
 
         return out, errors, partial

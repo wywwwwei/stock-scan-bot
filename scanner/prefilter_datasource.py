@@ -12,7 +12,7 @@ from utils.request_stat import RequestStats
 
 class YahooBatchPrefilterDataSource:
     """
-    Common Stage A 5日已完成日线批量抓取器 (M01 / M02 / M21)：
+    Common Stage A 5日已完成日线批量抓取器：
     - 与主数据源共用完全一致的 adjustment_mode；
     - 通过 DataQualityGate 强制对齐到同一个 as_of_session（禁止盘中未完成日线）；
     - 保留完整 5d 校验快照供 RunDataContext 与 UniverseClassifier 复用，不再用后即弃。

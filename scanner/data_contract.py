@@ -11,7 +11,7 @@ AdjustmentMode = Literal["raw", "auto_adjusted"]
 @dataclass(frozen=True)
 class DataError:
     """
-    结构化数据异常记录，确保故障可解释而非静默跳过 (A08 / Section 6.4)。
+    结构化数据异常记录，确保故障可解释而非静默跳过。
     """
 
     symbol: str
@@ -23,7 +23,7 @@ class DataError:
 class ReadOnlyBarView:
     """
     不可变行情视图，用于向策略层传递只读 K 线数据。
-    禁止策略就地修改共享 DataFrame 或底层 NumPy 缓冲区 (A05)。
+    禁止策略就地修改共享 DataFrame 或底层 NumPy 缓冲区。
     """
 
     __slots__ = ("_df", "_symbol", "_as_of_session", "_adjustment_mode", "_interval")
@@ -160,8 +160,8 @@ class ReadOnlyBarView:
 @dataclass(frozen=True)
 class MarketDataSnapshot:
     """
-    经过 DataQualityGate 校验的标准化行情快照 (Section 6.4)。
-    所有通过校验的标的共享同一个 as_of_session 与 adjustment_mode (A01 / A02)。
+    经过 DataQualityGate 校验的标准化行情快照。
+    所有通过校验的标的共享同一个 as_of_session 与 adjustment_mode。
     """
 
     provider: str

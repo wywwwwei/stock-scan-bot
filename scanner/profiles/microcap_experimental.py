@@ -15,7 +15,7 @@ class MicrocapExperimentalProfile:
     仙股实验 Profile 规则（默认关闭）：
     - 仅在显式启用且不落入 standard-equity 时接管
     - 价格位于 [0.20, 5.00]，且单日成交额 >= $200K
-    - 后续还必须经过 MicrocapEligibilityGate 的 Fail-Closed 风险校验 (A15)
+    - 后续还必须经过 MicrocapEligibilityGate 的 Fail-Closed 风险校验
     """
 
     config: UniverseProfileConfig = MICROCAP_EXPERIMENTAL_CONFIG

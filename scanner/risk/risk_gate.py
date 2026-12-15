@@ -7,7 +7,7 @@ from scanner.models.profile import STANDARD_EQUITY_PROFILE
 from scanner.models.setup import FundamentalSnapshot
 
 
-# 按 Regime 定义允许放行的 standard-equity 策略族 (B08 / M10)
+# 按 Regime 定义允许放行的 standard-equity 策略族
 ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
     "bull_attack": frozenset(
         {
@@ -35,7 +35,7 @@ ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
             "momentum_breakout",
         }
     ),
-    # 熊市/恐慌防守期：严格关闭突破与进攻策略，仅允许高流动性超跌均值回归 (M10)
+    # 熊市/恐慌防守期：关闭突破与进攻策略，仅允许高流动性超跌均值回归
     "bear_defensive": frozenset({"mean_reversion"}),
     "unknown": frozenset(
         {
@@ -49,7 +49,7 @@ ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
 
 class StandardRiskGate:
     """
-    normal equity (standard-equity) 专属 Regime 与事件风控门禁 (M10 / A14)：
+    standard-equity 专属 Regime 与事件风控门禁：
     1. 拒绝非 standard-equity 的 Decision；
     2. 按 MarketContext.regime_id 强制门禁不允许运行的策略族；
     3. 检查财报窗口事件风险（若已知次日/2日内财报，屏蔽隔夜波动风险型策略）；
@@ -85,7 +85,7 @@ class StandardRiskGate:
         for d in decisions:
             if d.profile_id != STANDARD_EQUITY_PROFILE:
                 raise ValueError(
-                    f"StandardRiskGate refused decision with profile_id={d.profile_id} (A14)"
+                    f"StandardRiskGate refused decision with profile_id={d.profile_id}"
                 )
             if not d.matched:
                 continue

@@ -10,7 +10,7 @@ from scanner.fields import FieldKey
 
 NASDAQ_LIST_URL = "https://www.nasdaqtrader.com/dynamic/symdir/nasdaqlisted.txt"
 
-# 仅根据官方 Security Name 明确语义过滤非普通股衍生品（不再使用 5 字母后缀猜测规则，修复 B03 / M03）
+# 仅根据官方 Security Name 明确语义过滤非普通股衍生品（保留合法 1~5 字母普通股）
 NON_COMMON_SECURITY_NAME_PATTERNS: Tuple[Tuple[str, str], ...] = (
     ("WARRANT", r"\bwarrants?\b"),
     ("RIGHT", r"\brights?\b"),
@@ -27,7 +27,7 @@ NON_COMMON_SECURITY_NAME_PATTERNS: Tuple[Tuple[str, str], ...] = (
 @dataclass(frozen=True)
 class UniverseCleanReport:
     """
-    结构化股票池清洗报告：包含保留标的、证券元数据、按原因分组的过滤计数与样本 (M03)。
+    结构化股票池清洗报告：包含保留标的、证券元数据、按原因分组的过滤计数与样本。
     """
 
     initial_count: int
@@ -43,7 +43,7 @@ def clean_nasdaq_symbols_detailed(
     sample_limit: int = 5,
 ) -> UniverseCleanReport:
     """
-    使用 Nasdaq 官方字段与 Security Name 清洗股票列表 (M03 / B03)：
+    使用 Nasdaq 官方字段与 Security Name 清洗股票列表：
     1. 剔除空代码与末尾元数据行 (File Creation Time)；
     2. 剔除测试代码 (Test Issue == 'Y')；
     3. 剔除 NextShares (NextShares == 'Y')；

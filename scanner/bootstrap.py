@@ -40,7 +40,7 @@ from scanner.providers.microcap_risk_data import MicrocapRiskDataProvider
 
 def create_orchestrator() -> ScanOrchestrator:
     """
-    Composition Root：装配所有 Provider、配置与 Orchestrator (Section 6.2 / 6.3)。
+    Composition Root：装配所有 Provider、配置与 Orchestrator。
     """
     budget = DEFAULT_REQUEST_BUDGET
     datasource = YahooFinanceDataSource(
@@ -103,7 +103,7 @@ def run_application() -> Optional[ScanRunReport]:
     orchestrator.datasource.stats.print_summary("Market Data")
     _write_github_step_summary(report)
 
-    # AI 仅解释已经由代码确定性排名的 Standard Equity Top N (A10 / M18)
+    # AI 仅解释已经由代码确定性排名的 Standard Equity Top N
     ai_advice = generate_ai_advice(
         report.standard_candidates,
         market_regime=report.market_regime,

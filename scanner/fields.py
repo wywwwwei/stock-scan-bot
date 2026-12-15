@@ -48,7 +48,7 @@ class FieldKey(str, Enum):
     # ========= 动量震荡字段 =========
     RSI14 = "RSI14"  # 14 周期相对强弱指标 (Wilder RSI)
 
-    # ========= 量能标准化特征 (M12 替代独立 VolumeSurge) =========
+    # ========= 量能标准化特征 =========
     VOL_RATIO_20 = "Vol_Ratio_20"  # 当日成交额 / 20日均成交额
     VOL_RATIO_50 = "Vol_Ratio_50"  # 当日成交额 / 50日均成交额
     AVG_DOLLAR_VOL_20 = "Avg_Dollar_Vol_20"  # 20日均成交额

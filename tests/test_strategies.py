@@ -46,7 +46,7 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         )
 
     def test_young_stock_enters_newhigh_ath_and_growth_partial_branches(self):
-        """B05 / M06: 60~250 日次新股可正常进入 MomentumBreakout ATH 分支与 GrowthCompounder 年轻股票分支，且 history_quality='partial'。"""
+        """60~250 日次新股可正常进入 MomentumBreakout ATH 分支与 GrowthCompounder 年轻股票分支，且 history_quality='partial'。"""
         as_of = date(2026, 12, 14)
         df_90 = make_breakout_fixture(as_of, n_days=90, base_price=40.0)
 
@@ -82,7 +82,7 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         self.assertEqual(dec_g.history_quality, "partial")
 
     def test_rsi_v2_window_strictly_within_last_7_bars(self):
-        """B07 / M05: RSI V2 严格限定在最近 7 根 K 线，超过 7 根的旧 V2 必须被拒绝，并输出 V1/V2 日期。"""
+        """RSI V2 严格限定在最近 7 根 K 线，超过 7 根的旧 V2 必须被拒绝，并输出 V1/V2 日期。"""
         as_of = date(2026, 12, 14)
         dates = tuple(trading_dates_ending_at(as_of, 25))
 
@@ -107,7 +107,7 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         self.assertEqual(info["v2_date"], dates[21])
 
     def test_trend_pullback_ranked_by_absolute_ma20_distance(self):
-        """B13: 回踩按 abs(close/ma20 - 1) 绝对贴合度评分排序，+0.1% 必须排在 -0.9% 前面。"""
+        """回踩按 abs(close/ma20 - 1) 绝对贴合度评分排序，+0.1% 必须排在 -0.9% 前面。"""
         as_of = date(2026, 12, 14)
         df_tight = make_pullback_fixture(as_of, close_offset_from_ma20=+0.001)
         df_loose = make_pullback_fixture(as_of, close_offset_from_ma20=-0.009)
@@ -124,7 +124,7 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         self.assertEqual(ranked[0].symbol, "TIGHT")
 
     def test_ttm_squeeze_requires_positive_momentum_acceleration(self):
-        """Section 3.2: TTM Squeeze 必须同时满足动量正向与斜率为正。"""
+        """TTM Squeeze 必须同时满足动量正向与斜率为正。"""
         as_of = date(2026, 12, 14)
         df_pos = make_squeeze_fixture(as_of, positive_momentum=True)
         df_neg = make_squeeze_fixture(as_of, positive_momentum=False)
@@ -137,7 +137,7 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         self.assertFalse(dec_neg.matched)
 
     def test_regime_gating_blocks_breakouts_in_bear_defensive_and_detects_qqq_spy_conflict(self):
-        """B08 / M10: 防守 regime 关闭突破策略；QQQ 与 SPY 分歧时显式输出冲突原因并降低置信度。"""
+        """防守 regime 关闭突破策略；QQQ 与 SPY 分歧时显式输出冲突原因并降低置信度。"""
         as_of = date(2026, 12, 14)
         dates = trading_dates_ending_at(as_of, 60)
         df_bull = make_ohlcv_df(dates, [400.0 + i * 0.6 for i in range(60)])
@@ -169,7 +169,7 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         self.assertTrue(any("REGIME_GATED" in r for r in gated_out[0].rejection_reasons))
 
     def test_intraday_trigger_semantics_and_daily_regime_lock(self):
-        """M09 / Section 3.6: 缺少分钟快照返回 not_evaluated；盘中不能解禁被 daily_regime 拦截的策略。"""
+        """缺少分钟快照返回 not_evaluated；盘中不能解禁被 daily_regime 拦截的策略。"""
         as_of = date(2026, 12, 14)
         obs = datetime(2026, 12, 15, 11, 0, tzinfo=ET)
         df_brk = make_breakout_fixture(as_of, n_days=260)
@@ -219,6 +219,46 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         )
         self.assertFalse(res_locked[0].matched)
         self.assertEqual(res_locked[0].trigger_status, "skipped")
+
+    def test_mean_reversion_rsi_score_separates_large_spreads_and_lower_low(self):
+        """RSI 背离评分曲线在 spread > 10 时保持区分度，且经典价格新低（V2 <= V1）得分更高。"""
+        as_of = date(2026, 12, 14)
+        dates = trading_dates_ending_at(as_of, 60)
+        base_df = make_ohlcv_df(dates, [50.0] * 60, volumes=[300_000.0] * 60)
+        strat = MeanReversionExhaustionStrategy()
+
+        def _eval_with_mock(v1_low: float, v2_low: float, v1_rsi: float, v2_rsi: float):
+            ctx = self._build_ctx("TEST", base_df, strat, as_of)
+            fake_rsi_info = {
+                "v1_idx": 10,
+                "v2_idx": 22,
+                "v1_date": dates[-15],
+                "v2_date": dates[-3],
+                "v1_low": v1_low,
+                "v1_rsi": v1_rsi,
+                "v2_low": v2_low,
+                "v2_rsi": v2_rsi,
+                "rsi_spread": v2_rsi - v1_rsi,
+            }
+            orig_rsi = strat.find_rsi_divergence
+            orig_macd = strat.find_macd_divergence
+            try:
+                strat.find_rsi_divergence = lambda *a, **kw: (True, fake_rsi_info)
+                strat.find_macd_divergence = lambda *a, **kw: (False, {})
+                return strat.evaluate_setup(ctx)
+            finally:
+                strat.find_rsi_divergence = orig_rsi
+                strat.find_macd_divergence = orig_macd
+
+        d_strong_ll = _eval_with_mock(v1_low=50.0, v2_low=48.5, v1_rsi=16.0, v2_rsi=39.0)  # spread=23, lower-low
+        d_mid_ll = _eval_with_mock(v1_low=50.0, v2_low=48.5, v1_rsi=26.0, v2_rsi=40.0)     # spread=14, lower-low
+        d_mid_hl = _eval_with_mock(v1_low=50.0, v2_low=50.5, v1_rsi=26.0, v2_rsi=40.0)     # spread=14, higher-low
+
+        self.assertTrue(d_strong_ll.matched and d_mid_ll.matched and d_mid_hl.matched)
+        self.assertGreater(d_strong_ll.total_score, d_mid_ll.total_score)
+        self.assertGreater(d_mid_ll.total_score, d_mid_hl.total_score)
+        self.assertEqual(d_mid_ll.score_components["lower_low_structure"], 5.0)
+        self.assertEqual(d_mid_hl.score_components["lower_low_structure"], 0.0)
 
 
 if __name__ == "__main__":

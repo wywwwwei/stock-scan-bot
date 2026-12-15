@@ -12,8 +12,8 @@ from strategy.base import BaseStrategy
 
 class MeanReversionExhaustionStrategy(BaseStrategy):
     """
-    策略族 5：Mean-Reversion Exhaustion (合并原 CDSignal + RSIDivergence，M13)
-    修复 B07 / M05 / M13 / M17：
+    Mean-Reversion Exhaustion（RSI 与 MACD 超跌双底背离反弹策略）
+    核心特性：
     - 同一超跌背离机会仅生成一条标准决策，输出 RSI/MACD 特征贡献与统一结构失效位；
     - 严格限定 RSI V2 位于最近 7 根 K 线 max(v1+3, n-7) .. n-1，且 V1/V2 均须为局部极值低点；
     - 输出 V1/V2 与 L1/L2 的真实交易日期 (session date) 便于人工复核；
@@ -81,7 +81,7 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
         min_spread: float = 2.5,
     ) -> Tuple[bool, Dict[str, Any]]:
         """
-        修复 B07 / M05：
+        RSI 双底背离检测：
         - 在近 25 根 K 线中寻找 V1（位于 [-25, -7]）和 V2（严格限定在最近 7 根：max(v1+3, n-7) .. n-1）；
         - V1/V2 必须为局部低点；
         - 两谷之间必须有 RSI 反弹确认；
@@ -111,7 +111,7 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
         v1_price = float(lows[best_v1_idx])
         v1_rsi = min_v1_rsi
 
-        # V2 严格限定在最近 7 根 K 线内，且与 V1 至少间隔 3 根 (M05)
+        # V2 严格限定在最近 7 根 K 线内，且与 V1 至少间隔 3 根
         v2_start = max(best_v1_idx + 3, n - 7)
         best_v2_idx: Optional[int] = None
         min_v2_price = float("inf")
@@ -278,12 +278,20 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
         ma20_f = float(today_ma20)
         dist_ma20_pct = (today_close - ma20_f) / ma20_f * 100.0
 
+        # 拉宽 RSI 背离强度评分曲线（spread 2.5 -> ~18.5，spread 25+ -> 50），避免在 10 以上过早触顶
         rsi_contrib = (
-            min(45.0, 20.0 + rsi_info.get("rsi_spread", 0.0) * 2.5) if has_rsi_div else 0.0
+            min(50.0, 15.0 + rsi_info.get("rsi_spread", 0.0) * 1.4) if has_rsi_div else 0.0
         )
-        macd_contrib = 40.0 if has_macd_div else 0.0
+        # 经典价格新低/平底底背离（V2 低点 <= V1 低点）额外加分
+        lower_low_bonus = (
+            5.0 if (has_rsi_div and rsi_info.get("v2_low", float("inf")) <= rsi_info.get("v1_low", 0.0)) else 0.0
+        )
+        macd_contrib = 35.0 if has_macd_div else 0.0
         stretch_contrib = min(20.0, max(0.0, -dist_ma20_pct * 1.5))
-        total_score = round(min(100.0, rsi_contrib + macd_contrib + stretch_contrib), 2)
+        total_score = round(
+            min(100.0, rsi_contrib + lower_low_bonus + macd_contrib + stretch_contrib),
+            2,
+        )
 
         confirmations = []
         ev_list = []
@@ -333,6 +341,7 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
             matched=True,
             score_components={
                 "rsi_divergence": round(rsi_contrib, 2),
+                "lower_low_structure": round(lower_low_bonus, 2),
                 "macd_divergence": round(macd_contrib, 2),
                 "ma20_stretch": round(stretch_contrib, 2),
             },

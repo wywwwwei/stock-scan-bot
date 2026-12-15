@@ -16,7 +16,7 @@ from tests.fixtures.market_data.generators import (
 
 class TestBacktestEngineAndAuditReport(unittest.TestCase):
     def test_backtest_zero_lookahead_costs_delisted_and_auditable_summary(self):
-        """M08 / Section 5.3: 信号次日开盘成交、计入成本、处理退市样本，并能从逐笔清单精确复算统计指标。"""
+        """信号次日开盘成交、计入成本、处理退市样本，并能从逐笔清单精确复算统计指标。"""
         dates = trading_dates_ending_at(date(2026, 12, 14), 130)
         # 构造第 80 天突破后先涨再遭遇退市的走势
         base_df = make_breakout_fixture(dates[79], n_days=80, base_price=40.0)
@@ -76,7 +76,7 @@ class TestBacktestEngineAndAuditReport(unittest.TestCase):
         self.assertIn("bull_attack", summary.by_regime)
 
     def test_backtest_rejects_non_point_in_time_fundamentals(self):
-        """B09 / Section 5.3: 回测严禁使用非 point-in-time 的基本面快照。"""
+        """回测严禁使用非 point-in-time 的基本面快照。"""
         dates = trading_dates_ending_at(date(2026, 12, 14), 85)
         df = make_breakout_fixture(dates[-1], n_days=85)
         non_pit = FundamentalSnapshot(

@@ -31,7 +31,7 @@ class FundamentalSnapshot:
 class MicrocapRiskSnapshot:
     """
     仙股实验分支的强制风险数据快照。
-    任意强制字段缺失时 data_complete 为 False，触发 Fail Closed (A15)。
+    任意强制字段缺失时 data_complete 为 False，触发 Fail Closed。
     """
 
     symbol: str

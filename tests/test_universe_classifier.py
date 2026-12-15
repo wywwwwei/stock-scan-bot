@@ -17,7 +17,7 @@ from tests.fixtures.market_data.generators import make_ohlcv_df, trading_dates_e
 
 class TestUniverseCleaningAndClassifier(unittest.TestCase):
     def test_legal_five_letter_symbols_preserved_and_derivatives_dropped(self):
-        """B03 / M03: GOOGL、BATRK、FWONK 必须被保留；权证、Unit、Right、Notes 与 Test Issue 被剔除且带 drop_reason。"""
+        """GOOGL、BATRK、FWONK 必须被保留；权证、Unit、Right、Notes 与 Test Issue 被剔除且带 drop_reason。"""
         df = pd.DataFrame(
             [
                 {"Symbol": "GOOGL", "Security Name": "Alphabet Inc. - Class A Common Stock", "Test Issue": "N", "ETF": "N", "NextShares": "N"},
@@ -44,7 +44,7 @@ class TestUniverseCleaningAndClassifier(unittest.TestCase):
         self.assertGreater(report.drop_counts.get("ETF", 0), 0)
 
     def test_universe_classifier_is_mutually_exclusive_and_requires_quality_gate(self):
-        """M07 / A13: 分流发生在共同质量校验之后，每只股票最多进入一个 Profile；默认关闭 microcap。"""
+        """分流发生在共同质量校验之后，每只股票最多进入一个 Profile；默认关闭 microcap。"""
         as_of = date(2026, 12, 14)
         dates = trading_dates_ending_at(as_of, 5)
         raw_bars = {
@@ -84,7 +84,7 @@ class TestUniverseCleaningAndClassifier(unittest.TestCase):
         self.assertIn("TINY1", res_mc.rejected)
         self.assertTrue(set(res_mc.standard_symbols).isdisjoint(set(res_mc.microcap_symbols)))
 
-        # A13 负向测试：禁止绕过 MarketDataSnapshot 直接传原始字典
+        # 负向测试：禁止绕过 MarketDataSnapshot 直接传原始字典
         with self.assertRaises(TypeError):
             cls_default.classify(raw_bars)  # type: ignore[arg-type]
 

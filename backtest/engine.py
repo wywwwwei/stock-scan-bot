@@ -18,7 +18,7 @@ from strategy.base import StrategyPlugin
 @dataclass(frozen=True)
 class BacktestCostModel:
     """
-    统一交易成本与可成交性模型 (Section 3.5 / 5.3)：
+    统一交易成本与可成交性模型：
     包含佣金、半边点差、冲击滑点以及最大隔夜跳空拒单阈值。
     """
 
@@ -36,7 +36,7 @@ class BacktestCostModel:
 @dataclass(frozen=True)
 class TradeRecord:
     """
-    可审计逐笔成交记录，所有汇总统计数字必须可由此清单复算 (B14 / M08)。
+    可审计逐笔成交记录，所有汇总统计数字均可由此清单复算。
     """
 
     symbol: str
@@ -69,7 +69,7 @@ class WalkForwardSplit:
 
 class BacktestEngine:
     """
-    无前视偏差逐日回测引擎 (Section 3.5 / M08)：
+    无前视偏差逐日回测引擎：
     1. 信号在 D 日收盘后产生，最早成交时间为 D+1 日开盘价（施加成本、滑点与跳空规则）；
     2. 强制校验基本面快照的 is_point_in_time=True 且 available_at <= D；
     3. 显式处理中途退市股票（DELISTED 强平）；
@@ -101,7 +101,7 @@ class BacktestEngine:
         for snap in pit_fundamentals[symbol]:
             if not snap.is_point_in_time or snap.available_at is None:
                 raise ValueError(
-                    f"Non-point-in-time fundamental rejected in backtest for {symbol} (B09)"
+                    f"Non-point-in-time fundamental rejected in backtest for {symbol}"
                 )
             if snap.available_at <= as_of:
                 valid.append(snap)
@@ -199,7 +199,7 @@ class BacktestEngine:
                 passed.sort(key=lambda d: (-round(d.total_score, 6), d.strategy_id))
                 best = passed[0]
 
-                # 最早成交时间：D+1 日开盘 (Section 3.5)
+                # 最早成交时间：D+1 日开盘
                 entry_idx = i + 1
                 entry_date = dates[entry_idx]
                 if entry_date > end_date:

@@ -45,7 +45,7 @@ def _compute_group_metrics(trades: Sequence[TradeRecord]) -> Dict[str, float]:
 
 def summarize_trades(trades: Sequence[TradeRecord]) -> BacktestSummary:
     """
-    严格从逐笔 TradeRecord 列表复算全部绩效统计指标 (B14 / M08 / Section 5.3)。
+    从逐笔 TradeRecord 列表复算全部绩效统计指标。
     """
     ordered = sorted(trades, key=lambda t: (t.entry_date, t.exit_date, t.symbol))
     n = len(ordered)

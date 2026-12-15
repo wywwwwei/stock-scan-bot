@@ -13,12 +13,12 @@ RequestKey = Tuple[str, str, int, str, str, date]
 
 class RunDataContext:
     """
-    单次 Workflow Run 内的无持久化共享数据上下文 (M20 / M21 / Section 6.3)：
+    单次 Workflow Run 内的无持久化共享数据上下文：
     - 严禁跨 Workflow Run 写文件持久化；
     - 按 (profile_id, symbol, period_days, interval, adjustment_mode, as_of_session) 去重；
     - 同一 Profile 内长周期视图（如 260d）覆盖/复用于短周期（如 60d）查询；
     - 禁止跨 Profile 复用不兼容的特征与风险数据；
-    - 对外仅暴露 ReadOnlyBarView，防止策略修改共享行情 (A05)。
+    - 对外仅暴露 ReadOnlyBarView，防止策略修改共享行情。
     """
 
     def __init__(

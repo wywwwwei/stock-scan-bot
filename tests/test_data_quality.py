@@ -9,7 +9,7 @@ from tests.fixtures.market_data.generators import make_ohlcv_df, trading_dates_e
 
 class TestDataQualityAndReadOnlyView(unittest.TestCase):
     def test_stale_symbol_rejected_when_last_session_differs(self):
-        """A01: 任一股票最后 session 与 as_of_session 不一致时必须被标记为 STALE_SESSION 并拒绝。"""
+        """任一股票最后 session 与 as_of_session 不一致时必须被标记为 STALE_SESSION 并拒绝。"""
         as_of = date(2026, 12, 14)
         stale_dates = trading_dates_ending_at(date(2026, 12, 11), 25)
         df = make_ohlcv_df(stale_dates, [50.0 + i for i in range(25)])
@@ -39,7 +39,7 @@ class TestDataQualityAndReadOnlyView(unittest.TestCase):
         self.assertEqual(err.code, "NAN_LATEST_BAR")
 
     def test_readonly_bar_view_blocks_mutation(self):
-        """A05: 尝试写入 ReadOnlyBarView 的 Close/Volume 或底层 NumPy 缓冲区必须抛出异常。"""
+        """尝试写入 ReadOnlyBarView 的 Close/Volume 或底层 NumPy 缓冲区必须抛出异常。"""
         as_of = date(2026, 12, 14)
         dates = trading_dates_ending_at(as_of, 10)
         df = make_ohlcv_df(dates, [100.0 + i for i in range(10)])

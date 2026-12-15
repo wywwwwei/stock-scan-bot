@@ -10,7 +10,7 @@ from strategy.base import BaseStrategy
 
 class PennyBaseIgnitionStrategy(BaseStrategy):
     """
-    微盘仙股实验策略（默认关闭，仅归属 microcap-experimental Profile，M15 / A14 / A15）：
+    微盘仙股实验策略（默认关闭，仅归属 microcap-experimental Profile）：
     - 强制校验 context.profile_id == 'microcap-experimental'；
     - 强制要求 MicrocapRiskSnapshot 完整且通过风险审查，缺失任意字段直接 Fail Closed；
     - 仅使用 30/70 日短周期特征，绝不请求 MA200 或 Growth 基本面；
@@ -76,7 +76,7 @@ class PennyBaseIgnitionStrategy(BaseStrategy):
             "full" if len(bars) >= self.manifest.preferred_history_days else "partial"
         )
 
-        # 强制 Fail Closed 风险数据门禁 (A15)
+        # 强制 Fail Closed 风险数据门禁
         risk = context.microcap_risk
         if risk is None or not risk.data_complete:
             missing = risk.missing_fields if risk is not None else ("ALL",)

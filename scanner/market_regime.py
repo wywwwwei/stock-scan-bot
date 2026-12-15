@@ -80,7 +80,7 @@ class MarketRegimeResult:
         confidence = self.confidence
         conflicts = list(self.conflict_reasons)
 
-        # 若提供市场宽度数据，纳入综合置信度与冲突校验 (B08 / M10)
+        # 若提供市场宽度数据，纳入综合置信度与冲突校验
         if b50 is not None:
             if regime_id == "bull_attack" and b50 < 40.0:
                 conflicts.append(f"INDEX_BREADTH_DIVERGENCE:breadth_above_ma50={b50:.1f}%")
@@ -302,7 +302,7 @@ def _calc_snapshot(
     dist_ma20 = (today_close - ma20) / ma20 * 100.0
     dist_ma50 = (today_close - ma50) / ma50 * 100.0
 
-    # 统一复用修复后的 Wilder RSI (B06 / M04)
+    # 统一复用 Wilder RSI 计算
     rsi_series = compute_wilder_rsi(close, period=14)
     rsi14_val = rsi_series.iloc[-1]
     rsi14 = float(rsi14_val) if pd.notna(rsi14_val) else 50.0
@@ -349,7 +349,7 @@ def _synthesize_qqq_spy_regime(
     spy: Optional[IndexSnapshot],
 ) -> Tuple[RegimeId, float, Tuple[str, ...]]:
     """
-    综合评估 QQQ 与 SPY 的市场状态，检测冲突并显式输出置信度与冲突原因 (B08 / M10)。
+    综合评估 QQQ 与 SPY 的市场状态，检测冲突并显式输出置信度与冲突原因。
     """
     if qqq is None and spy is None:
         return "unknown", 0.0, ("MISSING_BOTH_QQQ_AND_SPY",)
@@ -470,7 +470,7 @@ def detect_market_regime(
 ) -> MarketRegimeResult:
     """
     拉取 QQQ、SPY 及跨资产行情（采用独立 benchmark 限流与已完成日线截断），
-    输出综合 QQQ + SPY 的 MarketRegimeResult（不再偏科单一 QQQ，B08）。
+    输出综合 QQQ + SPY 的 MarketRegimeResult。
     """
     symbols = [
         "QQQ", "SPY", "GC=F", "SI=F", "CL=F", "NG=F", "BTC-USD", "ETH-USD",

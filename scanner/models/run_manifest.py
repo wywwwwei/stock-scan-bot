@@ -24,7 +24,7 @@ class RequestBudget:
 class RunManifest:
     """
     固化单次扫描运行的时间截面、复权口径、启用 Profile 与策略版本。
-    创建后不可修改（A01 / A02）。
+    创建后不可修改。
     """
 
     run_id: str

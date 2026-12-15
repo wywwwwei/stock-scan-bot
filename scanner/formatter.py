@@ -28,7 +28,7 @@ STRATEGY_SHORT_NAMES = {
 
 def _validate_candidate_for_output(cand: CandidateScore, expected_profile: str) -> None:
     """
-    严格校验 Formatter 契约 (M17 / A12 / A14)：
+    严格校验 Formatter 输出契约：
     - 拒绝缺少 profile_id、evidence 或真实结构止损位的候选；
     - 严禁把 microcap-experimental 候选混入 standard-equity 展示区；
     - Formatter 绝不再凭收盘价猜测止损位！
@@ -36,15 +36,15 @@ def _validate_candidate_for_output(cand: CandidateScore, expected_profile: str) 
     if cand.profile_id != expected_profile:
         raise ValueError(
             f"Formatter refused candidate '{cand.symbol}' with profile_id='{cand.profile_id}' "
-            f"in '{expected_profile}' section (A14)"
+            f"in '{expected_profile}' section"
         )
     if not cand.evidence:
         raise ValueError(
-            f"Formatter refused candidate '{cand.symbol}' missing structured evidence (A12 / M17)"
+            f"Formatter refused candidate '{cand.symbol}' missing structured evidence"
         )
     if cand.entry_reference is None or cand.invalidation_level is None or cand.initial_stop is None:
         raise ValueError(
-            f"Formatter refused candidate '{cand.symbol}' missing real structural stop levels (M17)"
+            f"Formatter refused candidate '{cand.symbol}' missing real structural stop levels"
         )
 
 
@@ -352,7 +352,7 @@ def format_report_html(
         pb = get_strategy_playbook(sk, report.strategy_metadata.get(sk))
         parts.append(format_playbook_compact_badge_html(pb, anchor_id=f"appendix-{sk.lower()}"))
 
-    # 独立 Microcap Experimental 附录（仅显式启用时呈现，严格隔离，A14）
+    # 独立 Microcap Experimental 附录（仅显式启用时呈现，与正常股严格隔离）
     if report.microcap_result is not None:
         parts.append(
             "<div style='margin-top:28px;padding:14px 16px;background-color:#fffbeb;"

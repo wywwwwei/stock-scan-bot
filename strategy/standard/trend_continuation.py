@@ -11,11 +11,11 @@ from strategy.base import BaseStrategy
 
 class TrendContinuationStrategy(BaseStrategy):
     """
-    策略族 3：Trend Continuation / Pullback (合并原 TrendPullbackStrategy + PocketPivotStrategy，M14)
-    修复 B12 / B13 / M14 / M17：
+    Trend Continuation / Pullback（MA20 缩量回踩与机构口袋支点延续策略）
+    核心特性：
     - Pocket Pivot 作为 setup_type='pocket_pivot'，MA20 缩量回踩作为 setup_type='ma20_pullback'，
       同一标的只出一张标准决策，不再因趋势延续因子重复计票；
-    - 回踩贴合度按绝对距离 abs(close / ma20 - 1) 评估排序（修复 B13）；
+    - 回踩贴合度按绝对距离 abs(close / ma20 - 1) 评估排序；
     - 使用真实 MA 支撑位 / 信号日低点 + ATR14 缓冲计算结构失效位与初始止损。
     """
 
@@ -178,7 +178,7 @@ class TrendContinuationStrategy(BaseStrategy):
         else:
             setup_type = "ma20_pullback"
             setup_label = "MA20 缩量回踩"
-            # 修复 B13：按 abs(close/ma20 - 1) 绝对贴合度评分，越接近 0 分数越高
+            # 按 abs(close/ma20 - 1) 绝对贴合度评分，越接近 0 分数越高
             tightness_score = max(0.0, 45.0 * (1.0 - abs_ma20_dist / max(self.support_tolerance, 1e-6)))
             dryup_score = max(0.0, 25.0 * (1.0 - float(vol_ratio_20) / self.max_pullback_vol_ratio))
             total_score = round(min(100.0, rs_score + tightness_score + dryup_score), 2)

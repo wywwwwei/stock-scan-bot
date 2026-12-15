@@ -48,7 +48,7 @@ def _clean_ohlcv_df(
 
 class YahooFinanceDataSource:
     """
-    yfinance 统一数据访问层 (M02 / M22 / M23 / A02 / A07)：
+    yfinance 统一数据访问层：
     - 强制统一复权口径 adjustment_mode ("auto_adjusted" | "raw")，批量与单股回退 100% 一致；
     - 市场基准与个股历史采用独立限流桶，支持 429/timeout 自适应降速；
     - 批量拉取支持受控并发 (2~4 批次)、失败批次带 jitter 退避与二分重试；
@@ -117,7 +117,7 @@ class YahooFinanceDataSource:
         is_fallback: bool = False,
     ) -> pd.DataFrame:
         """
-        拉取单只标的最近 N 天历史行情，显式传递与 batch 完全一致的 auto_adjust 参数 (M02)。
+        拉取单只标的最近 N 天历史行情，显式传递与 batch 完全一致的 auto_adjust 参数。
         """
         if days <= 0:
             print(f"[WARN] {ticker} 请求天数非法: {days}")
@@ -139,7 +139,7 @@ class YahooFinanceDataSource:
             limiter.acquire()
             t1 = time.perf_counter()
 
-            # 显式传入 auto_adjust=self.auto_adjust，杜绝 batch 与 fallback 复权口径分叉 (B02)
+            # 显式传入 auto_adjust=self.auto_adjust，保持 batch 与 fallback 复权口径一致
             df = yf.Ticker(ticker).history(
                 period=f"{days}d",
                 interval="1d",
@@ -292,7 +292,7 @@ class YahooFinanceDataSource:
         max_split_depth: int = 2,
     ) -> Tuple[Dict[str, pd.DataFrame], List[DataError], bool]:
         """
-        受治理的批量拉取入口 (M22 / M23 / A07)：
+        受治理的批量拉取入口：
         1. 按受控并发 (2~4 批次，429 时自动退化为 1) 分批拉取；
         2. 整批失败时先带 jitter 指数退避，再二分拆批重试，避免立即引发单股 fallback 风暴；
         3. 单股回退严格受 RequestBudget.max_fallback_requests 限制，耗尽后停止并标记 partial=True。
@@ -360,7 +360,7 @@ class YahooFinanceDataSource:
                             )
                     return chunk_results, chunk_errors, chunk_partial
 
-            # 对批次内遗漏标的执行有上限的单股 fallback (A07)
+            # 对批次内遗漏标的执行有上限的单股 fallback
             missing = [s for s in chunk if s not in chunk_results]
             if missing and allow_fallback:
                 for sym in missing:

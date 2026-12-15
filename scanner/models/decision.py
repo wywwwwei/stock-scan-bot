@@ -8,7 +8,7 @@ from scanner.models.profile import ProfileId
 @dataclass(frozen=True)
 class Evidence:
     """
-    可审计、可追溯的策略决策依据条目 (A12)。
+    可审计、可追溯的策略决策依据条目。
     """
 
     name: str
@@ -39,7 +39,7 @@ class StrategyManifest:
 class StrategyDecision:
     """
     策略插件返回的强类型不可变决策对象。
-    包含真实的结构化入场、失效位、初始止损与证据，不由 Formatter 猜测 (M17 / A12)。
+    包含真实的结构化入场、失效位、初始止损与证据，不由 Formatter 猜测。
     """
 
     strategy_id: str

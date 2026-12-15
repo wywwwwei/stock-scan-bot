@@ -22,10 +22,10 @@ LONG_HISTORY_FEATURES: frozenset[str] = frozenset(
 @dataclass(frozen=True)
 class ProfileRequestPlan:
     """
-    单个 Profile 的分阶段取数计划 (M19 / A06 / Section 6.8)：
-    - 若活跃策略未声明长周期特征（如 MA200 或 > 65 日历史），stage_c_days 为 None，绝不触发 260 日请求 (A06)；
+    单个 Profile 的分阶段取数计划：
+    - 若活跃策略未声明长周期特征（如 MA200 或 > 65 日历史），stage_c_days 为 None，不触发 260 日请求；
     - standard-equity: 60d (Stage B) -> 260d (Stage C, 仅长期候选) -> fundamentals (Stage D, 仅 Growth 候选)；
-    - microcap-experimental: risk enrichment (Stage M0, Fail Closed) -> 30d/70d (仅风控通过者)，绝不请求 260d/MA200/Growth。
+    - microcap-experimental: 前置风险数据补齐 (Fail Closed) -> 30d/70d (仅风控通过者)，绝不请求 260d/MA200/Growth。
     """
 
     profile_id: ProfileId
@@ -116,7 +116,7 @@ class RequestPlanner:
             else:
                 short_ids.append(m.strategy_id)
 
-        # Stage B 基础门禁与短周期策略所需特征（剥离 MA200 等超长窗口特征，A06）
+        # Stage B 基础门禁与短周期策略所需特征（剥离 MA200 等超长窗口特征）
         stage_b_features = frozenset(
             f for f in all_features if f not in LONG_HISTORY_FEATURES
         ) | frozenset(
@@ -134,7 +134,7 @@ class RequestPlanner:
             }
         )
 
-        # 仙股实验分支严禁触发 260 日请求或 MA200 / Growth 基本面 (M19 / M24)
+        # 仙股实验分支不触发 260 日请求或 MA200 / Growth 基本面
         if profile_id == MICROCAP_EXPERIMENTAL_PROFILE:
             needs_fundamentals = False
             fund_ids = []

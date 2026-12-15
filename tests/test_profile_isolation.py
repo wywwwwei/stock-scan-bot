@@ -31,8 +31,8 @@ from tests.fixtures.market_data.generators import (
 
 
 class TestProfileIsolation(unittest.TestCase):
-    def test_a14_standard_and_microcap_cannot_mix_in_host_or_ranker(self):
-        """A14: StrategyHost 与 CandidateRanker 严格隔离 Profile，跨 Profile 混入必须抛出 ValueError。"""
+    def test_standard_and_microcap_cannot_mix_in_host_or_ranker(self):
+        """StrategyHost 与 CandidateRanker 严格隔离 Profile，跨 Profile 混入必须抛出 ValueError。"""
         with self.assertRaises(ValueError):
             StrategyHost(STANDARD_EQUITY_PROFILE, [PennyBaseIgnitionStrategy()])
 
@@ -59,8 +59,8 @@ class TestProfileIsolation(unittest.TestCase):
         with self.assertRaises(ValueError):
             CandidateRanker(STANDARD_EQUITY_PROFILE).rank([mc_decision])
 
-    def test_a15_microcap_fail_closed_when_any_risk_field_missing(self):
-        """A15: 仙股缺少 spread / float / 公司行动 / 停牌任意强制字段时必须 Fail Closed。"""
+    def test_microcap_fail_closed_when_any_risk_field_missing(self):
+        """仙股缺少 spread / float / 公司行动 / 停牌任意强制字段时必须 Fail Closed。"""
         as_of = date(2026, 12, 14)
         df_mc = make_microcap_ignition_fixture(as_of, n_days=70)
         strat = PennyBaseIgnitionStrategy()
@@ -123,7 +123,7 @@ class TestProfileIsolation(unittest.TestCase):
         self.assertTrue(dec_ok.matched, f"Unexpected reject: {dec_ok.rejection_reasons}")
 
     def test_microcap_disabled_leaves_standard_requests_and_results_identical(self):
-        """M07 / M15 / M26: 关闭 microcap 时不触发任何 microcap 请求，且正常股结果与开启 microcap 时完全一致且不混排。"""
+        """关闭 microcap 时不触发任何 microcap 请求，且正常股结果与开启 microcap 时完全一致且不混排。"""
         as_of = date(2026, 12, 14)
         obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)  # 17:00 ET (EOD)
         data = {

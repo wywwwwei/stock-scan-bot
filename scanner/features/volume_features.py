@@ -6,8 +6,7 @@ from scanner.fields import FieldKey
 
 def compute_volume_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    标准化量能特征（M12：将独立 VolumeSurgeStrategy 降级为可复用量能特征，
-    供 Breakout / TrendContinuation / VolatilityExpansion 评分使用）。
+    计算标准化量能特征，供 Breakout / TrendContinuation / VolatilityExpansion 评分复用。
 
     注意：均量基线使用 shift(1) 严格避免把当日放量计入历史均值中。
     """

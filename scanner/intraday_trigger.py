@@ -18,7 +18,7 @@ def should_tighten_intraday_risk(
     max_intraday_drop_pct: float = -1.5,
 ) -> bool:
     """
-    盘中风险门禁 (Section 3.6)：
+    盘中风险门禁：
     - 当日 QQQ/SPY 跌破 VWAP 或盘中大幅下挫时收紧风险；
     - 只能收紧风险，绝对不能把被 daily_regime 禁止的策略重新放开。
     """
@@ -46,7 +46,7 @@ def evaluate_intraday_triggers(
     microcap_risks: Optional[Mapping[str, MicrocapRiskSnapshot]] = None,
 ) -> List[StrategyDecision]:
     """
-    D 日盘中触发评估阶段 (M09 / Section 3.6 / Section 6.6)：
+    D 日盘中触发评估阶段：
     - 输入为截至 D-1 的 Daily Setup 列表；
     - 缺失分钟快照时输出 trigger_status='not_evaluated'，绝不回退为使用未完成日线；
     - 盘中门禁只能收紧风险，绝不放开被 daily_regime 拦截的策略族。

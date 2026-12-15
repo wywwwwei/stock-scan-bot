@@ -140,7 +140,7 @@ class SessionResolution:
 
 class CompletedSessionResolver:
     """
-    基于 XNAS (Nasdaq) 交易日历与美东时间，确定最近已完成交易日 (M01 / A01 / A03)。
+    基于 XNAS (Nasdaq) 交易日历与美东时间，确定最近已完成交易日。
 
     语义保证：
     - 常规交易时段：美东 09:30 ~ 16:00（提前收盘日 09:30 ~ 13:00）；

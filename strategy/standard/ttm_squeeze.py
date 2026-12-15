@@ -11,7 +11,7 @@ from strategy.base import BaseStrategy
 
 class VolatilityExpansionStrategy(BaseStrategy):
     """
-    策略族 4：Volatility Expansion (重构原 TTMSqueezeStrategy，Section 3.2 / M11 / M17)
+    Volatility Expansion（TTM 波动率挤压动量释放策略）
     增强要点：
     - 除退出挤压外，明确校验 Squeeze_Momentum > 0 且 Squeeze_Momentum_Slope > 0（动量方向与加速度）；
     - 加入量能确认 (Vol_Ratio_20 >= 1.1) 与相对强度评分；
@@ -100,7 +100,7 @@ class VolatilityExpansionStrategy(BaseStrategy):
         if not is_fired:
             return self._reject(context, ["SQUEEZE_NOT_FIRED"], history_quality=history_quality)
 
-        # 动量方向与加速度校验 (Section 3.2)
+        # 动量方向与加速度校验
         mom = last.get(FieldKey.SQUEEZE_MOMENTUM.value)
         slope = last.get(FieldKey.SQUEEZE_MOMENTUM_SLOPE.value)
         if pd.isna(mom) or pd.isna(slope) or float(mom) <= 0.0 or float(slope) <= 0.0:

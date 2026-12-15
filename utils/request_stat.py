@@ -4,7 +4,7 @@ from typing import Dict
 
 class RequestStats:
     """
-    线程安全的请求统计器，分开记录 429、5xx、timeout 与 fallback 次数 (M22 / M25)。
+    线程安全的请求统计器，分开记录 429、5xx、timeout 与 fallback 次数。
     """
 
     def __init__(self) -> None:

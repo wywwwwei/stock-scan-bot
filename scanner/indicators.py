@@ -56,7 +56,7 @@ def register_indicator(
 
 def compute_wilder_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     """
-    计算 Wilder's RSI（修复 B06 / M04 边界缺陷）：
+    计算 Wilder's RSI（显式处理无涨跌边界）：
     - avg_gain > 0 且 avg_loss == 0 -> 100.0
     - avg_gain == 0 且 avg_loss > 0 -> 0.0
     - avg_gain == 0 且 avg_loss == 0 -> 50.0
@@ -234,7 +234,7 @@ def calc_macd(df: pd.DataFrame) -> pd.DataFrame:
 )
 def calc_squeeze(df: pd.DataFrame) -> pd.DataFrame:
     """
-    TTM 波动率挤压指标 (Bollinger Bands vs Keltner Channels) + 动量方向与加速度 (Section 3.2)。
+    TTM 波动率挤压指标 (Bollinger Bands vs Keltner Channels) + 动量方向与加速度。
     """
     for req in [FieldKey.CLOSE, FieldKey.HIGH, FieldKey.LOW]:
         if req.value not in df.columns:
@@ -316,7 +316,7 @@ def preprocess_data(
     required_fields: List[FieldKey],
 ) -> pd.DataFrame:
     """
-    根据声明的 required_fields，仅计算被需求的指标族 (A06)。
+    根据声明的 required_fields，仅计算被需求的指标族。
     """
     if df is None or df.empty:
         raise RuntimeError("历史数据为空，无法计算指标")

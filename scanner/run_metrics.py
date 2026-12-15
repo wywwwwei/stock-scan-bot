@@ -35,7 +35,7 @@ class ProfileMetrics:
 
 class RunMetrics:
     """
-    单次扫描全链路可观测性指标收集器 (M25 / Section 4.6)。
+    单次扫描全链路可观测性指标收集器。
     按 profile_id 独立记录阶段耗时、输入/输出、淘汰率、请求成本、429、fallback、单轮复用与 partial 状态。
     """
 
@@ -87,7 +87,7 @@ class RunMetrics:
 
     def to_github_summary(self, as_of_session: Optional[str] = None) -> str:
         """
-        生成 GitHub Actions Step Summary Markdown，明确拆分 Common / Standard / Microcap Experimental (M25)。
+        生成 GitHub Actions Step Summary Markdown，明确拆分 Common / Standard / Microcap Experimental。
         """
         lines = [
             f"## Stock Scan Bot Run Summary ({as_of_session or 'N/A'})",

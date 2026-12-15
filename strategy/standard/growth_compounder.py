@@ -11,8 +11,8 @@ from strategy.base import BaseStrategy
 
 class QualityGrowthTrendStrategy(BaseStrategy):
     """
-    策略族 1：Quality Growth Trend (重构原 GrowthCompounderStrategy)
-    修复 B05 / B09 / B12 / M06 / M16 / M17：
+    Quality Growth Trend（高质量成长趋势复利策略）
+    核心特性：
     - 拆分为 minimum_history_days=60 / preferred_history_days=210，使年轻股票 MA20 > MA50 分支真正可达；
     - 策略内零网络/零文件 I/O，只消费 FundamentalsProvider 注入的只读 FundamentalSnapshot；
     - 输出真实结构化失效位、ATR 缓冲止损与完整 Evidence。
@@ -68,7 +68,7 @@ class QualityGrowthTrendStrategy(BaseStrategy):
         context: DailyStrategyContext,
     ) -> Tuple[bool, str, Dict[str, float]]:
         """
-        纯技术面门禁（供 Stage 3 决定哪些候选值得请求昂贵的基本面数据，M19）。
+        纯技术面门禁（供 Stage 3 决定哪些候选需要请求基本面数据）。
         """
         bars = context.bars
         if bars is None or len(bars) < self.manifest.minimum_history_days:
@@ -92,7 +92,7 @@ class QualityGrowthTrendStrategy(BaseStrategy):
         if float(avg_dv_20) < self.min_avg_dollar_vol:
             return False, "LOW_LIQUIDITY", {}
 
-        # Stage 2 趋势结构（次新股无 MA200 时走 MA20 > MA50 分支，绝不伪造 MA200，M06）
+        # Stage 2 趋势结构（次新股无 MA200 时走 MA20 > MA50 分支，不伪造 MA200）
         if today_close <= float(today_ma50):
             return False, "BELOW_MA50", {}
 
@@ -197,7 +197,7 @@ class QualityGrowthTrendStrategy(BaseStrategy):
         trend_score = (1.0 - stats["dist_from_high"]) * 15.0
         total_score = round(min(100.0, growth_score + rs_score + trend_score), 2)
 
-        # 真实结构失效位 + ATR 缓冲止损 (M17)
+        # 真实结构失效位 + ATR 缓冲止损
         entry = stats["today_close"]
         atr = stats["atr14"]
         if setup_or_reason == "stage2_breakout":

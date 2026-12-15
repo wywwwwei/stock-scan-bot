@@ -14,7 +14,7 @@ from tests.fixtures.market_data.generators import (
 
 
 def _reference_wilder_rsi(values: np.ndarray, period: int = 14) -> np.ndarray:
-    """独立实现的纯标量 Wilder RSI 参考实现，用于交叉验证 (M04)。"""
+    """独立实现的纯标量 Wilder RSI 参考实现，用于交叉验证。"""
     n = len(values)
     out = np.full(n, np.nan, dtype=float)
     alpha = 1.0 / period
@@ -47,7 +47,7 @@ def _reference_wilder_rsi(values: np.ndarray, period: int = 14) -> np.ndarray:
 
 class TestIndicators(unittest.TestCase):
     def test_rsi_five_required_scenarios(self):
-        """M04 / B06: 全涨=100、全跌=0、横盘=50、含NaN保持NaN、普通波动与参考实现完全一致，拆股平滑校验。"""
+        """全涨=100、全跌=0、横盘=50、含NaN保持NaN、普通波动与参考实现完全一致，拆股平滑校验。"""
         # 1. 全涨 -> 100.0
         up = pd.Series([10.0 + i for i in range(30)])
         rsi_up = compute_wilder_rsi(up)
@@ -98,7 +98,7 @@ class TestIndicators(unittest.TestCase):
         self.assertGreater(float(out[FieldKey.VOL_RATIO_20.value].iloc[-1]), 1.5)
 
     def test_preprocess_only_computes_declared_ma_features(self):
-        """A06: 声明 MA20 时不得计算 MA200。"""
+        """声明 MA20 时不得计算 MA200。"""
         dates = trading_dates_ending_at(date(2026, 12, 14), 30)
         df = make_ohlcv_df(dates, [50.0 + i for i in range(30)])
         out = preprocess_data(df.copy(), [FieldKey.MA20])

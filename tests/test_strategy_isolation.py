@@ -109,8 +109,8 @@ class _UntraceableStrategy(BaseStrategy):
 
 
 class TestStrategyIsolationAndContracts(unittest.TestCase):
-    def test_a04_no_io_or_network_imports_in_strategy_package(self):
-        """A04: 扫描 strategy/ 下所有源码，禁止 import yfinance/requests/文件与网络 I/O API，禁止策略间互导。"""
+    def test_no_io_or_network_imports_in_strategy_package(self):
+        """扫描 strategy/ 下所有源码，禁止 import 网络/文件 I/O API，禁止策略间互导。"""
         strategy_root = Path(__file__).resolve().parents[1] / "strategy"
         py_files = list(strategy_root.rglob("*.py"))
         self.assertGreater(len(py_files), 0)
@@ -146,8 +146,8 @@ class TestStrategyIsolationAndContracts(unittest.TestCase):
                     if isinstance(node.func, ast.Name) and node.func.id == "open":
                         self.fail(f"Forbidden open() file I/O call in {path}")
 
-    def test_a11_strategy_exception_isolated_without_dropping_other_strategies(self):
-        """A11: 单个策略抛异常时仅记录 STRATEGY_ERROR，其他策略结果不丢失。"""
+    def test_strategy_exception_isolated_without_dropping_other_strategies(self):
+        """单个策略抛异常时仅记录 STRATEGY_ERROR，其他策略结果不丢失。"""
         as_of = date(2026, 12, 14)
         dates = trading_dates_ending_at(as_of, 10)
         df = make_ohlcv_df(dates, [100.0 + i for i in range(10)])
@@ -168,8 +168,8 @@ class TestStrategyIsolationAndContracts(unittest.TestCase):
         self.assertEqual(len(res.errors), 1)
         self.assertEqual(res.errors[0].code, "STRATEGY_ERROR")
 
-    def test_a12_untraceable_decision_rejected_by_host_and_formatter(self):
-        """A12 / M17: 缺 strategy_version/evidence/结构止损的结果无法通过 StrategyHost 和 Formatter。"""
+    def test_untraceable_decision_rejected_by_host_and_formatter(self):
+        """缺 strategy_version/evidence/结构止损的结果无法通过 StrategyHost 和 Formatter。"""
         as_of = date(2026, 12, 14)
         dates = trading_dates_ending_at(as_of, 10)
         df = make_ohlcv_df(dates, [100.0 + i for i in range(10)])
@@ -212,8 +212,8 @@ class TestStrategyIsolationAndContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             _validate_candidate_for_output(bad_cand, STANDARD_EQUITY_PROFILE)
 
-    def test_m08_no_unverified_winrate_claims_in_strategy_guide(self):
-        """B14 / M08: 策略手册中不得出现未经回测产物验证的 65.6% / 67.5% / 3.66:1 / +140% 等实测声明。"""
+    def test_no_unverified_winrate_claims_in_strategy_guide(self):
+        """策略手册中不得出现未经回测产物验证的胜率或盈亏比实测声明。"""
         forbidden_claims = ("65.6%", "67.5%", "3.66:1", "140%", "实测胜率", "实测 T+20")
         for key, pb in STRATEGY_PLAYBOOKS.items():
             blob = " ".join(pb.values())

@@ -94,7 +94,7 @@ def make_pullback_fixture(
     close_offset_from_ma20: float = 0.001,
     adjustment_mode: AdjustmentMode = "auto_adjusted",
 ) -> pd.DataFrame:
-    """生成处于多头趋势且缩量精准回踩 MA20 的 K 线（支持自定义偏离 MA20 比例，用于测试 B13 排序）。"""
+    """生成处于多头趋势且缩量精准回踩 MA20 的 K 线（支持自定义偏离 MA20 比例）。"""
     dates = trading_dates_ending_at(as_of, n_days)
     # 前 n_days-11 天稳健上涨，随后冲高再回踩到 MA20 附近
     closes = [40.0 + i * 0.30 for i in range(n_days - 1)]
@@ -229,7 +229,7 @@ def make_split_dividend_golden_fixture(
     n_days: int = 80,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
-    构造 2:1 拆股场景的 raw vs auto_adjusted 双口径 golden fixture (B02 / M02)。
+    构造 2:1 拆股场景的 raw vs auto_adjusted 双口径 golden fixture。
     """
     dates = trading_dates_ending_at(as_of, n_days)
     split_idx = n_days // 2
@@ -246,12 +246,12 @@ def make_split_dividend_golden_fixture(
 
 class FixtureDataSource(YahooFinanceDataSource):
     """
-    完全离线、可控故障注入的 DataSource，供确定性、隔离性与 Benchmark 测试使用 (M26)。
+    完全离线、可控故障注入的 DataSource，供确定性、隔离性与 Benchmark 测试使用。
     支持模拟：
     - 1% / 指定 symbol 缺失；
     - 整批 timeout；
     - 连续 429 限流；
-    - 复权模式污染（用于负向测试 A02）。
+    - 复权模式污染（用于负向测试）。
     """
 
     def __init__(

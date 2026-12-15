@@ -20,7 +20,7 @@ ET = ZoneInfo("America/New_York")
 
 class TestDataContract(unittest.TestCase):
     def test_completed_session_resolver_intraday_1559_excludes_today(self):
-        """A03 / M01: 美东 15:59 运行时 D 日尚未收盘，必须返回 D-1，D 日未完成 bar 被排除。"""
+        """美东 15:59 运行时 D 日尚未收盘，必须返回 D-1，D 日未完成 bar 被排除。"""
         resolver = CompletedSessionResolver()
         # 2026-12-15 (周二) 美东 15:59
         obs = datetime(2026, 12, 15, 15, 59, tzinfo=ET)
@@ -40,7 +40,7 @@ class TestDataContract(unittest.TestCase):
         self.assertEqual(len(view), 24)
 
     def test_completed_session_resolver_post_close_weekend_and_holiday(self):
-        """M01: 收盘后、周末、节假日（感恩节）与提前收盘日（黑色星期五 13:00）均选对 session。"""
+        """收盘后、周末、节假日（感恩节）与提前收盘日（黑色星期五 13:00）均选对 session。"""
         resolver = CompletedSessionResolver()
 
         # 收盘后 16:05 ET -> 当日
@@ -63,7 +63,7 @@ class TestDataContract(unittest.TestCase):
         self.assertEqual(resolver.resolve(bf_after).as_of_session, date(2026, 11, 27))
 
     def test_batch_and_single_fallback_pass_identical_auto_adjust(self):
-        """B02 / M02 / A02: 批量与单股回退必须向 yfinance 显式传递完全一致的 auto_adjust 参数。"""
+        """批量与单股回退必须向 yfinance 显式传递完全一致的 auto_adjust 参数。"""
         dates = trading_dates_ending_at(date(2026, 12, 14), 10)
         sample_df = make_ohlcv_df(dates, [100.0 + i for i in range(10)], adjustment_mode="auto_adjusted")
 
@@ -82,7 +82,7 @@ class TestDataContract(unittest.TestCase):
                 self.assertEqual(s_res.attrs["adjustment_mode"], mode)
 
     def test_split_dividend_golden_fixture_consistency(self):
-        """M02: 拆股场景下，auto_adjusted 曲线平滑无假跳空，而混合 raw 与 auto_adjusted 被 DataQualityGate 拒绝 (A02)。"""
+        """拆股场景下，auto_adjusted 曲线平滑无假跳空，而混合 raw 与 auto_adjusted 被 DataQualityGate 拒绝。"""
         as_of = date(2026, 12, 14)
         raw_df, adj_df = make_split_dividend_golden_fixture(as_of, n_days=80)
 
@@ -90,7 +90,7 @@ class TestDataContract(unittest.TestCase):
         adj_rsi = compute_wilder_rsi(adj_df["Close"]).iloc[-1]
         self.assertGreater(adj_rsi, 90.0)
 
-        # DataQualityGate 严格拒绝把 raw DataFrame 混入 auto_adjusted Run (A02)
+        # DataQualityGate 严格拒绝把 raw DataFrame 混入 auto_adjusted Run
         gate = DataQualityGate()
         view, err = gate.validate_single("SPLIT", raw_df, as_of, expected_adjustment_mode="auto_adjusted")
         self.assertIsNone(view)

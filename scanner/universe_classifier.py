@@ -14,7 +14,7 @@ from scanner.profiles.standard_equity import StandardEquityProfile
 @dataclass(frozen=True)
 class ClassificationResult:
     """
-    互斥的 Profile 分流结果 (A13 / A14 / M07)：
+    互斥的 Profile 分流结果：
     每只股票最多只进入一个 Profile（standard_symbols / microcap_symbols / rejected）。
     """
 
@@ -38,7 +38,7 @@ class UniverseClassifier:
     - microcap-experimental（默认关闭，仅显式启用时生效）
     - rejected（带明确拒绝原因）
 
-    严禁未通过 DataQualityGate 的原始行情直接进入分类 (A13)。
+    严禁未通过 DataQualityGate 的原始行情直接进入分类。
     """
 
     def __init__(
@@ -56,7 +56,7 @@ class UniverseClassifier:
     ) -> ClassificationResult:
         if require_validated_snapshot and not isinstance(snapshot, MarketDataSnapshot):
             raise TypeError(
-                "UniverseClassifier requires a DataQualityGate-validated MarketDataSnapshot (A13)"
+                "UniverseClassifier requires a DataQualityGate-validated MarketDataSnapshot"
             )
 
         standard: List[str] = []

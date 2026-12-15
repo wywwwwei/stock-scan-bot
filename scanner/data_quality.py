@@ -16,7 +16,7 @@ REQUIRED_OHLCV_COLUMNS: Tuple[str, ...] = ("Open", "High", "Low", "Close", "Volu
 
 class DataQualityGate:
     """
-    所有行情进入 Profile 分流和 Feature/Strategy 之前的强制数据质量门禁 (A01 / A02 / A03 / A13)。
+    所有行情进入 Profile 分流和 Feature/Strategy 之前的强制数据质量门禁。
 
     核心职责：
     1. 校验 adjustment_mode 与 RunManifest 完全一致，拒绝混用 raw / auto_adjusted；
@@ -51,7 +51,7 @@ class DataQualityGate:
                 message="Empty or missing price dataframe",
             )
 
-        # 1. 复权口径一致性校验 (A02)
+        # 1. 复权口径一致性校验
         actual_adj = df.attrs.get("adjustment_mode")
         if actual_adj is not None and actual_adj != expected_adjustment_mode:
             return None, DataError(
@@ -74,7 +74,7 @@ class DataQualityGate:
                 message=f"Missing required columns: {missing_cols}",
             )
 
-        # 3. 裁剪未完成/未来 K 线 (A03)
+        # 3. 裁剪未完成/未来 K 线
         trimmed, last_date = trim_to_completed_session(df, as_of_session)
         if trimmed.empty or last_date is None:
             return None, DataError(
@@ -95,7 +95,7 @@ class DataQualityGate:
                 message="All rows had NaN or non-positive Close",
             )
 
-        # 重新检查最后一行日期是否严格对齐 as_of_session (A01)
+        # 重新检查最后一行日期是否严格对齐 as_of_session
         clean, clean_last_date = trim_to_completed_session(clean, as_of_session)
         if clean.empty or clean_last_date is None:
             return None, DataError(

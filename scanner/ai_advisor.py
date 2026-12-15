@@ -100,10 +100,10 @@ class AIAdvisorResult:
 
 def build_system_prompt() -> str:
     """
-    修复 B11：
+    构建 AI 复盘系统提示词：
     - 严禁编造输入中不存在的数据（例如输入只有债券 ETF 价格，没有国债收益率曲线时，
       严禁臆造 10Y/30Y 收益率数字，必须明确写“数据不足”）；
-    - AI 只解释已由代码确定性排名的 Top N 候选，不拥有选股初筛或改写结构止损的权限 (A10)。
+    - AI 只解释已由代码确定性排名的 Top N 候选，不拥有选股初筛或改写结构止损的权限。
     """
     return (
         "你是一名严谨的量化研究分析师。你的职责仅是对系统代码已经完成确定性评分和排序的盘后候选清单与跨资产行情进行客观解读。\n\n"
@@ -130,7 +130,7 @@ def format_context_for_ai(
     is_partial: bool = False,
 ) -> str:
     """
-    构建确定性的 AI 上下文 (B10 / M18 / A09 / A10)：
+    构建确定性的 AI 上下文：
     - 只接收已经过 CandidateRanker 去重、配额与固定排序的 standard-equity 候选列表；
     - 绝不混入 microcap-experimental 候选；
     - 相同输入产生 100% 字节一致的上下文字符串。
@@ -228,7 +228,7 @@ def generate_ai_advice(
 ) -> Optional[AIAdvisorResult]:
     """
     调用 DeepSeek API 对已确定性排序的 Standard Equity 候选进行解释。
-    关闭 AI 时不影响任何候选、分数或排序 (A10)。
+    关闭 AI 时不影响任何候选、分数或排序。
     """
     if not AI_ENABLED:
         return None

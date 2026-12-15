@@ -8,9 +8,9 @@ from scanner.models.setup import DailyStrategyContext, IntradayStrategyContext
 @runtime_checkable
 class StrategyPlugin(Protocol):
     """
-    声明式策略插件协议 (Section 6.5 / M06 / M09 / M17)：
+    声明式策略插件协议：
     - 策略只能声明数据/特征需求并执行纯计算；
-    - 禁止网络、文件、邮件、全局可变状态或跨策略 import (A04 / A05)。
+    - 禁止网络、文件、邮件、全局可变状态或跨策略 import。
     """
 
     manifest: StrategyManifest
@@ -119,7 +119,7 @@ class BaseStrategy:
         context: IntradayStrategyContext,
     ) -> StrategyDecision:
         """
-        默认盘中触发评估实现 (M09 / Section 3.6)：
+        默认盘中触发评估实现：
         - 若非 matched setup 直接返回；
         - 若缺少盘中分钟快照或快照过期，返回 trigger_status='not_evaluated'（绝不回退为未完成日线）；
         - 若盘中价格已跌破 invalidation_level，标记 trigger_status='invalidated'；

@@ -16,10 +16,10 @@ class HostRunResult:
 
 class StrategyHost:
     """
-    Profile 隔离的策略执行宿主 (Section 6.5 / A05 / A11 / A12 / A14)：
+    Profile 隔离的策略执行宿主：
     1. 仅加载与宿主 profile_id 一致的策略插件，拒绝跨 Profile 混载；
-    2. 单个策略抛出异常时仅隔离该 (strategy, symbol)，绝不丢失其他策略的结果 (A11)；
-    3. 强制校验 matched 决策必须具备 version、profile_id、evidence、entry_reference、invalidation_level 与 initial_stop (A12 / M17)。
+    2. 单个策略抛出异常时仅隔离该 (strategy, symbol)，绝不丢失其他策略的结果；
+    3. 强制校验 matched 决策必须具备 version、profile_id、evidence、entry_reference、invalidation_level 与 initial_stop。
     """
 
     def __init__(
@@ -33,7 +33,7 @@ class StrategyHost:
             if s.manifest.profile_id != profile_id:
                 raise ValueError(
                     f"StrategyHost[{profile_id}] refused strategy "
-                    f"'{s.manifest.strategy_id}' bound to profile '{s.manifest.profile_id}' (A14)"
+                    f"'{s.manifest.strategy_id}' bound to profile '{s.manifest.profile_id}'"
                 )
             validated.append(s)
         self.strategies: Tuple[StrategyPlugin, ...] = tuple(validated)
@@ -69,7 +69,7 @@ class StrategyHost:
             if allowed_strategy_ids is not None and sid not in allowed_strategy_ids:
                 continue
 
-            # Pipeline 只按 minimum_history_days 决定是否允许执行 (B05 / M06)
+            # Pipeline 只按 minimum_history_days 决定是否允许执行
             if len(context.bars) < strategy.manifest.minimum_history_days:
                 continue
 

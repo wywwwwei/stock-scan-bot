@@ -31,7 +31,7 @@ STANDARD_EQUITY_CONFIG = UniverseProfileConfig(
     max_candidates_top_n=15,
 )
 
-# 仙股实验分支默认关闭，仅当显式开启且风险数据完备时才允许进入策略 (M07 / M15 / A15)
+# 仙股实验分支默认关闭，仅当显式开启且风险数据完备时才允许进入策略
 MICROCAP_EXPERIMENTAL_CONFIG = UniverseProfileConfig(
     profile_id=MICROCAP_EXPERIMENTAL_PROFILE,
     enabled=False,

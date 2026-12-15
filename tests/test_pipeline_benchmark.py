@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import date, datetime, timezone
 import unittest
+from unittest.mock import patch
 
 from scanner.config.universe_profiles import (
     MICROCAP_EXPERIMENTAL_CONFIG,
@@ -14,6 +15,7 @@ from scanner.orchestrator import ScanOrchestrator
 from scanner.providers.microcap_risk_data import MicrocapRiskDataProvider
 from strategy.microcap.penny_base_ignition import PennyBaseIgnitionStrategy
 from strategy.standard.growth_compounder import QualityGrowthTrendStrategy
+from strategy.standard.mean_reversion_exhaustion import MeanReversionExhaustionStrategy
 from strategy.standard.new_high_breakout import MomentumBreakoutStrategy
 from strategy.standard.trend_continuation import TrendContinuationStrategy
 from strategy.standard.ttm_squeeze import VolatilityExpansionStrategy
@@ -30,7 +32,7 @@ from tests.fixtures.market_data.generators import (
 
 class TestPipelineOfflineBenchmark(unittest.TestCase):
     """
-    M26 离线无网络性能与弹性 Benchmark 门禁：
+    离线无网络性能与弹性 Benchmark 测试：
     1. 大多数弱势股票在 Stage B (60d) 即被淘汰，不触发 260d 请求；
     2. 基本面只为最终通过技术门的少量 Growth 候选请求；
     3. 模拟 1% 请求失败、整批 timeout、429 连续发生、停牌/stale 标的场景；
@@ -147,7 +149,7 @@ class TestPipelineOfflineBenchmark(unittest.TestCase):
         self.assertIn("Stage Pass Counts", summary_md)
 
     def test_fault_injection_429_and_batch_timeout_degrades_gracefully(self):
-        """M26: 模拟 429 连续发生与整批 timeout 时，二分重试与自适应降速生效且不崩溃。"""
+        """模拟 429 连续发生与整批 timeout 时，二分重试与自适应降速生效且不崩溃。"""
         as_of = date(2026, 12, 14)
         obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
         data = {
@@ -184,6 +186,94 @@ class TestPipelineOfflineBenchmark(unittest.TestCase):
         )
         self.assertGreaterEqual(ds.stats.rate_limit_calls, 1)
         self.assertIn("SQZ01", [c.symbol for c in rep.standard_candidates])
+
+    def test_bear_defensive_prunes_265d_and_fundamentals_and_weak_stage_c(self):
+        """bear_defensive 下应跳过 265d 与 Stage D 基本面请求，且严格淘汰未超跌/非收阳标的。"""
+        as_of = date(2026, 12, 14)
+        obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        dates = trading_dates_ending_at(as_of, 260)
+
+        data = {
+            "BRK01": make_breakout_fixture(as_of, n_days=260, base_price=50.0),
+        }
+        # 10 只缓慢走弱但未进入深超卖且末日收阴的正常股：不应触发 Stage C
+        for i in range(10):
+            closes = [60.0 - j * 0.04 for j in range(260)]
+            opens = [c * 1.005 for c in closes]
+            data[f"DRIFT{i:02d}"] = make_ohlcv_df(
+                dates,
+                closes,
+                opens=opens,
+                volumes=[300_000.0] * 260,
+            )
+
+        bear_regime = MarketRegimeResult(
+            regime_id="bear_defensive",
+            regime_name="弱势防守期",
+            regime_badge="🛡️ 弱势防守",
+            temperature="25°C",
+            bias_color="#ef4444",
+            tactical_guidance="Defensive",
+            confidence=0.85,
+            as_of_session=as_of,
+        )
+
+        ds = FixtureDataSource(data)
+        fp = FundamentalsProvider(offline_only=True)
+        orch = ScanOrchestrator(
+            datasource=ds,
+            standard_strategies=[
+                QualityGrowthTrendStrategy(),
+                MomentumBreakoutStrategy(),
+                TrendContinuationStrategy(),
+                VolatilityExpansionStrategy(),
+                MeanReversionExhaustionStrategy(),
+            ],
+            fundamentals_provider=fp,
+            batch_size=20,
+            skip_market_regime=True,
+        )
+        rep = orch.run(
+            target_stocks=sorted(data.keys()),
+            observed_at=obs,
+            mode="eod",
+            market_regime_override=bear_regime,
+        )
+
+        # 1. 不得发起任何 200+ 天历史下载
+        for _, _, days in ds.call_log:
+            self.assertLessEqual(days, 140)
+
+        # 2. Growth 被 Regime 预裁剪，Stage D 基本面请求为 0
+        std_pm = rep.metrics.profile("standard-equity")
+        self.assertEqual(std_pm.stage_pass_count.get("stage_d_growth_finalists", 0), 0)
+        self.assertEqual(std_pm.stage_pass_count.get("regime_blocked_strategies", 0), 4)
+        self.assertEqual(fp.requests_used, 0)
+
+        # 3. DRIFT 弱势阴线股不应进入 Stage C
+        self.assertEqual(std_pm.stage_pass_count.get("stage_c", 0), 0)
+
+    def test_fundamentals_provider_circuit_breaks_on_empty_401_responses(self):
+        """连续遭遇 401/空 info 时必须拒绝构造全 0 快照并触发熔断。"""
+        as_of = date(2026, 12, 14)
+        fp = FundamentalsProvider(max_calls_per_sec=100, max_consecutive_auth_failures=3)
+
+        class _EmptyTicker:
+            info = {}
+
+        with patch("scanner.fundamentals.yf.Ticker", return_value=_EmptyTicker()):
+            snaps, errs, partial = fp.fetch_batch(
+                [f"SYM{i}" for i in range(8)],
+                as_of_session=as_of,
+            )
+
+        self.assertEqual(snaps, {})
+        self.assertTrue(partial)
+        self.assertTrue(fp.auth_blocked)
+        self.assertEqual(fp.requests_used, 3)
+        codes = [e.code for e in errs]
+        self.assertEqual(codes.count("FUNDAMENTAL_AUTH_OR_EMPTY"), 3)
+        self.assertEqual(codes.count("FUNDAMENTAL_PROVIDER_UNAVAILABLE"), 5)
 
 
 if __name__ == "__main__":

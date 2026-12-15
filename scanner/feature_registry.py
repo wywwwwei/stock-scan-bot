@@ -14,7 +14,7 @@ from scanner.models.profile import (
 )
 
 
-# 明确禁止在 microcap-experimental Profile 中计算的标准股长期/成长特征 (M24)
+# 明确禁止在 microcap-experimental Profile 中计算的标准股长期/成长特征
 MICROCAP_DISALLOWED_FEATURES: frozenset[str] = frozenset(
     {
         FieldKey.MA200.value,
@@ -79,8 +79,8 @@ def compute_relative_strength_features(
 class FeatureRegistry:
     """
     按 Profile 编译策略声明的 Feature Union，保证：
-    1. 每个 Profile 内仅计算被活跃策略声明的特征 (A06)；
-    2. 同一窗口的指标只计算一次，不重复 rolling/concat (M24)；
+    1. 每个 Profile 内仅计算被活跃策略声明的特征；
+    2. 同一窗口的指标只计算一次，不重复 rolling/concat；
     3. 禁止跨 Profile 复用不兼容特征（如 microcap 不计算 MA200 / 250d RS）。
     """
 

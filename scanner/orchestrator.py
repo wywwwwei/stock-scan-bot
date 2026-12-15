@@ -80,7 +80,7 @@ class ScanRunReport:
 
 class ScanOrchestrator:
     """
-    唯一流程控制者 (Section 6.2 / 6.3)：
+    扫描流程编排器：
     1. 通过 CompletedSessionResolver 固定唯一 RunManifest (as_of_session + adjustment_mode)；
     2. 评估 MarketRegime -> MarketContext；
     3. Common Stage A (5d) + DataQualityGate + UniverseClassifier 互斥分流；
@@ -253,7 +253,7 @@ class ScanOrchestrator:
         metrics.common_rate_limit_count = self.datasource.stats.rate_limit_calls - before_a_429
         metrics.record_common_latency("stage_a", (time.perf_counter() - t_a) * 1000.0)
 
-        # 4. 共同质量校验之后，互斥分流 Profile (A13 / M07)
+        # 4. 共同质量校验之后，互斥分流 Profile
         classifier = UniverseClassifier(
             standard_profile=StandardEquityProfile(self.standard_profile_config),
             microcap_profile=MicrocapExperimentalProfile(self.microcap_profile_config),

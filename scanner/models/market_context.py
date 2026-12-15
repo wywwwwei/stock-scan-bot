@@ -15,7 +15,7 @@ RegimeId = Literal[
 @dataclass(frozen=True)
 class MarketContext:
     """
-    结构化市场环境上下文，作为策略执行前门禁的强类型输入 (B08 / M10)。
+    结构化市场环境上下文，作为策略执行前门禁的强类型输入。
     综合 QQQ、SPY 及市场宽度，输出 regime_id、置信度与冲突原因。
     """
 

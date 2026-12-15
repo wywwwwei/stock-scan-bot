@@ -7,7 +7,7 @@ from scanner.models.setup import MicrocapRiskSnapshot
 
 class MicrocapEligibilityGate:
     """
-    microcap-experimental 专属强制风险门禁 (M15 / A15)：
+    microcap-experimental 专属强制风险门禁：
     - Fail Closed：缺少 spread、float、增发、反向拆股、停牌、事件任意字段即拒绝；
     - 拒绝停牌、近期增发/反向拆股、价差过宽或临近高危事件的标的；
     - 严禁与 standard-equity 共用阈值。
@@ -77,7 +77,7 @@ class MicrocapEligibilityGate:
         for d in decisions:
             if d.profile_id != MICROCAP_EXPERIMENTAL_PROFILE:
                 raise ValueError(
-                    f"MicrocapEligibilityGate refused decision with profile_id={d.profile_id} (A14)"
+                    f"MicrocapEligibilityGate refused decision with profile_id={d.profile_id}"
                 )
             if not d.matched:
                 continue

@@ -27,6 +27,7 @@ class TrendContinuationStrategy(BaseStrategy):
         lookback_down_days: int = 10,
         min_price: float = 3.0,
         min_avg_dollar_vol: float = 5_000_000.0,
+        enable_pocket_pivot: bool = False,
     ) -> None:
         self.support_tolerance = support_tolerance
         self.max_pullback_vol_ratio = max_pullback_vol_ratio
@@ -34,6 +35,7 @@ class TrendContinuationStrategy(BaseStrategy):
         self.lookback_down_days = lookback_down_days
         self.min_price = min_price
         self.min_avg_dollar_vol = min_avg_dollar_vol
+        self.enable_pocket_pivot = enable_pocket_pivot
 
         self.manifest = StrategyManifest(
             strategy_id="trend_continuation",
@@ -105,6 +107,13 @@ class TrendContinuationStrategy(BaseStrategy):
         if len(bars) >= 200 and ma200 is not None and not pd.isna(ma200) and ma50_f < float(ma200):
             return self._reject(context, ["MA50_BELOW_MA200"], history_quality=history_quality)
 
+        # 要求 MA20 近 5 个交易日呈明确上升斜率，过滤横盘走平阶段的伪回踩
+        ma20_series = bars.to_numpy(FieldKey.MA20.value)
+        if len(ma20_series) >= 6 and (
+            np.isnan(ma20_series[-6]) or ma20_f <= float(ma20_series[-6])
+        ):
+            return self._reject(context, ["MA20_NOT_RISING"], history_quality=history_quality)
+
         # ---- 子形态 1：MA20 缩量回踩 ----
         highs = bars.to_numpy(FieldKey.HIGH.value)
         max_recent_high = float(np.nanmax(highs[-11:-1]))
@@ -119,12 +128,12 @@ class TrendContinuationStrategy(BaseStrategy):
             and today_close >= today_open
         )
 
-        # ---- 子形态 2：机构口袋支点 (Pocket Pivot) ----
+        # ---- 子形态 2：机构口袋支点 (Pocket Pivot，默认关闭以降低噪音，可显式开启) ----
         is_pocket = False
         pocket_ratio = 0.0
         pivot_anchor = ma20_f
         pivot_name = "MA20"
-        if today_close > today_open and today_close > prev_close:
+        if self.enable_pocket_pivot and today_close > today_open and today_close > prev_close:
             dist_10 = (today_close - ma10_f) / ma10_f if ma10_f > 0 else 1.0
             dist_20 = (today_close - ma20_f) / ma20_f if ma20_f > 0 else 1.0
             near_10 = 0.0 <= dist_10 <= self.pocket_max_dist_ma
@@ -168,7 +177,7 @@ class TrendContinuationStrategy(BaseStrategy):
             proximity_score = max(0.0, 35.0 * (1.0 - abs(today_close / pivot_anchor - 1.0) / self.pocket_max_dist_ma))
             total_score = round(min(100.0, rs_score + vol_score + proximity_score), 2)
             invalidation = min(today_low, pivot_anchor)
-            stop_basis = f"{pivot_name} (${pivot_anchor:.2f}) / pivot low - 0.5*ATR14"
+            stop_basis = f"{pivot_name} (${pivot_anchor:.2f}) / pivot low - 1.0*ATR14"
             metric_label = f"{pocket_ratio:.2f}x down-vol"
             score_components = {
                 "relative_strength": round(rs_score, 2),
@@ -183,7 +192,7 @@ class TrendContinuationStrategy(BaseStrategy):
             dryup_score = max(0.0, 25.0 * (1.0 - float(vol_ratio_20) / self.max_pullback_vol_ratio))
             total_score = round(min(100.0, rs_score + tightness_score + dryup_score), 2)
             invalidation = min(today_low, ma20_f)
-            stop_basis = f"MA20 (${ma20_f:.2f}) / pullback low - 0.5*ATR14"
+            stop_basis = f"MA20 (${ma20_f:.2f}) / pullback low - 1.0*ATR14"
             metric_label = f"abs_dist={abs_ma20_dist*100:.2f}%"
             score_components = {
                 "relative_strength": round(rs_score, 2),
@@ -191,10 +200,10 @@ class TrendContinuationStrategy(BaseStrategy):
                 "volume_dryup": round(dryup_score, 2),
             }
 
-        hard_floor = today_close * 0.90
+        hard_floor = today_close * 0.88
         if invalidation < hard_floor:
             return self._reject(context, ["STOP_RISK_TOO_WIDE"], history_quality=history_quality)
-        initial_stop = round(min(invalidation, max(hard_floor, invalidation - 0.5 * atr_val)), 2)
+        initial_stop = round(min(invalidation, max(hard_floor, invalidation - 1.0 * atr_val)), 2)
         risk_per_share = round(max(0.01, today_close - initial_stop), 2)
         target_price = round(today_close + 2.5 * risk_per_share, 2)
 

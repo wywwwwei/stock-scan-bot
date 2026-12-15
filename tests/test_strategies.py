@@ -320,6 +320,82 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         self.assertFalse(dec.matched)
         self.assertIn("STOP_RISK_TOO_WIDE", dec.rejection_reasons)
 
+    def test_tuned_regime_gate_and_strategy_filters(self):
+        """验证调优后的 Regime 门禁映射、防守期仅放行 MACD 背离、MA20 上升斜率与止损缓冲。"""
+        as_of = date(2026, 12, 14)
+        gate = StandardRiskGate()
+
+        # 1. Regime 门禁映射：breakout 仅在 bull_attack / overbought_caution；volatility 仅在 bull_attack
+        self.assertIn("momentum_breakout", gate.allowed_families(MarketContext(as_of, "bull_attack", "Bull", 0.9)))
+        self.assertIn("momentum_breakout", gate.allowed_families(MarketContext(as_of, "overbought_caution", "Hot", 0.9)))
+        self.assertNotIn("momentum_breakout", gate.allowed_families(MarketContext(as_of, "pullback_accumulation", "Pullback", 0.9)))
+        self.assertNotIn("momentum_breakout", gate.allowed_families(MarketContext(as_of, "bear_defensive", "Bear", 0.9)))
+
+        self.assertIn("volatility_expansion", gate.allowed_families(MarketContext(as_of, "bull_attack", "Bull", 0.9)))
+        self.assertNotIn("volatility_expansion", gate.allowed_families(MarketContext(as_of, "overbought_caution", "Hot", 0.9)))
+        self.assertNotIn("volatility_expansion", gate.allowed_families(MarketContext(as_of, "pullback_accumulation", "Pullback", 0.9)))
+
+        # 2. bear_defensive 下 MeanReversion 屏蔽纯 RSI_DIV，保留 MACD_DIV
+        dates = trading_dates_ending_at(as_of, 60)
+        base_df = make_ohlcv_df(dates, [50.0] * 60, volumes=[300_000.0] * 60)
+        mr = MeanReversionExhaustionStrategy()
+        bear_ctx = self._build_ctx("TEST", base_df, mr, as_of)
+        bear_ctx = DailyStrategyContext(
+            **{**bear_ctx.__dict__, "market_context": MarketContext(as_of, "bear_defensive", "Bear", 0.85)}
+        )
+        orig_rsi, orig_macd = mr.find_rsi_divergence, mr.find_macd_divergence
+        try:
+            mr.find_rsi_divergence = lambda *a, **kw: (
+                True,
+                {
+                    "v1_idx": 10,
+                    "v2_idx": 22,
+                    "v1_date": dates[-15],
+                    "v2_date": dates[-3],
+                    "v1_low": 49.0,
+                    "v1_rsi": 18.0,
+                    "v2_low": 48.0,
+                    "v2_rsi": 36.0,
+                    "rsi_spread": 18.0,
+                },
+            )
+            mr.find_macd_divergence = lambda *a, **kw: (False, {})
+            dec_bear_rsi = mr.evaluate_setup(bear_ctx)
+            self.assertFalse(dec_bear_rsi.matched)
+            self.assertIn("BEAR_DEFENSIVE_REQUIRES_MACD_DIV", dec_bear_rsi.rejection_reasons)
+
+            mr.find_macd_divergence = lambda *a, **kw: (
+                True,
+                {
+                    "l1_date": dates[-15],
+                    "l2_date": dates[-3],
+                    "l1_low": 49.0,
+                    "l1_dif": -0.90,
+                    "l2_low": 48.0,
+                    "l2_dif": -0.50,
+                },
+            )
+            dec_bear_macd = mr.evaluate_setup(bear_ctx)
+            self.assertTrue(dec_bear_macd.matched)
+        finally:
+            mr.find_rsi_divergence, mr.find_macd_divergence = orig_rsi, orig_macd
+
+        # 3. TrendContinuation 默认关闭 pocket_pivot，且要求 MA20 向上与 1.0*ATR14 止损
+        tc = TrendContinuationStrategy()
+        self.assertFalse(tc.enable_pocket_pivot)
+        df_plb = make_pullback_fixture(as_of, n_days=220, close_offset_from_ma20=0.002)
+        dec_plb = tc.evaluate_setup(self._build_ctx("PLB", df_plb, tc, as_of))
+        self.assertTrue(dec_plb.matched)
+        self.assertIn("1.0*ATR14", dec_plb.stop_basis)
+
+        # 4. Breakout 与 Squeeze 止损使用 0.75*ATR14
+        df_brk = make_breakout_fixture(as_of, n_days=260)
+        dec_brk = MomentumBreakoutStrategy().evaluate_setup(
+            self._build_ctx("BRK", df_brk, MomentumBreakoutStrategy(), as_of)
+        )
+        self.assertTrue(dec_brk.matched)
+        self.assertIn("0.75*ATR14", dec_brk.stop_basis)
+
 
 if __name__ == "__main__":
     unittest.main()

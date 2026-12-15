@@ -26,11 +26,15 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
         min_avg_dollar_vol: float = 5_000_000.0,
         oversold_rsi_limit: float = 30.0,
         min_rsi_spread: float = 2.5,
+        min_rsi_close_location: float = 0.50,
+        bear_defensive_macd_only: bool = True,
     ) -> None:
         self.min_price = min_price
         self.min_avg_dollar_vol = min_avg_dollar_vol
         self.oversold_rsi_limit = oversold_rsi_limit
         self.min_rsi_spread = min_rsi_spread
+        self.min_rsi_close_location = min_rsi_close_location
+        self.bear_defensive_macd_only = bear_defensive_macd_only
 
         self.manifest = StrategyManifest(
             strategy_id="mean_reversion_exhaustion",
@@ -227,6 +231,7 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
 
         today_close = float(last[FieldKey.CLOSE.value])
         today_open = float(last[FieldKey.OPEN.value])
+        today_high = float(last[FieldKey.HIGH.value])
         today_low = float(last[FieldKey.LOW.value])
         today_ma5 = last.get(FieldKey.MA5.value)
         today_ma20 = last.get(FieldKey.MA20.value)
@@ -263,13 +268,34 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
             oversold_limit=self.oversold_rsi_limit,
             min_spread=self.min_rsi_spread,
         )
-        # RSI 背离需配合收复 MA5
+        # RSI 背离需配合收复 MA5、当日阳线收于振幅上半区，且在弱势破位防守期屏蔽纯 RSI 接飞刀
         if has_rsi_div and today_close < float(today_ma5):
+            has_rsi_div = False
+        candle_range = today_high - today_low
+        if (
+            has_rsi_div
+            and candle_range > 0
+            and (today_close - today_low) / candle_range < self.min_rsi_close_location
+        ):
             has_rsi_div = False
 
         has_macd_div, macd_info = self.find_macd_divergence(
             lows, highs, difs, deas, hists, all_dates
         )
+
+        # 大盘处于 bear_defensive 时，仅保留胜率更高的 MACD 水下底背离（屏蔽纯 RSI 信号）
+        if (
+            self.bear_defensive_macd_only
+            and context.market_context is not None
+            and context.market_context.regime_id == "bear_defensive"
+            and not has_macd_div
+        ):
+            if has_rsi_div:
+                return self._reject(
+                    context,
+                    ["BEAR_DEFENSIVE_REQUIRES_MACD_DIV"],
+                    history_quality=history_quality,
+                )
 
         if not (has_rsi_div or has_macd_div):
             return self._reject(context, ["NO_DIVERGENCE_CONFIRMATION"], history_quality=history_quality)
@@ -286,7 +312,7 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
         lower_low_bonus = (
             5.0 if (has_rsi_div and rsi_info.get("v2_low", float("inf")) <= rsi_info.get("v1_low", 0.0)) else 0.0
         )
-        macd_contrib = 35.0 if has_macd_div else 0.0
+        macd_contrib = 45.0 if has_macd_div else 0.0
         stretch_contrib = min(20.0, max(0.0, -dist_ma20_pct * 1.5))
         total_score = round(
             min(100.0, rsi_contrib + lower_low_bonus + macd_contrib + stretch_contrib),

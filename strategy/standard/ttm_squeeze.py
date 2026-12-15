@@ -134,13 +134,13 @@ class VolatilityExpansionStrategy(BaseStrategy):
         total_score = round(min(100.0, vol_score + rs_score + buildup_score + mom_score), 2)
 
         invalidation = min(bb_mid, today_low)
-        hard_floor = today_close * 0.92
+        hard_floor = today_close * 0.90
         if invalidation < hard_floor:
             return self._reject(context, ["STOP_RISK_TOO_WIDE"], history_quality=history_quality)
-        initial_stop = round(min(invalidation, max(hard_floor, invalidation - 0.5 * atr_val)), 2)
+        initial_stop = round(min(invalidation, max(hard_floor, invalidation - 0.75 * atr_val)), 2)
         risk_per_share = round(max(0.01, today_close - initial_stop), 2)
         target_price = round(today_close + 2.5 * risk_per_share, 2)
-        stop_basis = f"BB Midline (${bb_mid:.2f}) / fire low - 0.5*ATR14"
+        stop_basis = f"BB Midline (${bb_mid:.2f}) / fire low - 0.75*ATR14"
 
         evidence = (
             Evidence("squeeze_days_10d", squeeze_count, f"{squeeze_count}/10 days squeezed"),

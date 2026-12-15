@@ -21,8 +21,8 @@ ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
     "overbought_caution": frozenset(
         {
             "quality_growth",
+            "momentum_breakout",
             "trend_continuation",
-            "volatility_expansion",
             "mean_reversion",
         }
     ),
@@ -30,9 +30,7 @@ ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
         {
             "quality_growth",
             "trend_continuation",
-            "volatility_expansion",
             "mean_reversion",
-            "momentum_breakout",
         }
     ),
     # 熊市/恐慌防守期：关闭突破与进攻策略，仅允许高流动性超跌均值回归

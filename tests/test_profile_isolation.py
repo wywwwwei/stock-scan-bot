@@ -260,7 +260,7 @@ class TestProfileIsolation(unittest.TestCase):
 
         html = format_report_html(rep)
         self.assertIn("今日策略运行状态一览", html)
-        self.assertIn("大盘防守门禁关闭", html)
+        self.assertIn("已屏蔽（大盘弱势防守）", html)
         self.assertIn("仙股观察区", html)
         self.assertIn("Microcap Experimental Appendix", html)
         self.assertIn("请务必人工核查盘口与公告", html)

@@ -58,9 +58,9 @@ STRATEGY_FAMILIES = {
 STRATEGY_BRIEF_PURPOSE = {
     "quality_growth_trend": "基本面高成长 + Stage 2 趋势复利（原 CAN SLIM 价值成长）",
     "momentum_breakout": "主升趋势 52 周/历史新高放量突破",
-    "trend_continuation": "上升趋势 MA20 缩量回踩 / 机构口袋支点",
-    "volatility_expansion": "TTM 波动率挤压后的正向动量释放",
-    "mean_reversion_exhaustion": "高流动性超跌 + RSI / MACD 双底背离（全天候放行）",
+    "trend_continuation": "上升趋势 MA20 向上缩量回踩（已关闭低效口袋支点）",
+    "volatility_expansion": "TTM 波动率挤压正向动量释放（仅多头进攻期放行）",
+    "mean_reversion_exhaustion": "超跌底背离反弹（弱势防守期仅放行 MACD 水下底背离）",
     "penny_base_ignition": "微盘 $0.20~$5.00 低位窄箱放量起爆（独立观察区）",
 }
 
@@ -107,6 +107,7 @@ def _format_stop_basis_cn(stop_basis: str) -> str:
     s = s.replace("/ -12% risk cap", "/ -12% 风控上限")
     s = s.replace("Hard -7% stop", "-7% 机械止损")
     s = s.replace("0.5*ATR14", "0.5×ATR14")
+    s = s.replace("0.75*ATR14", "0.75×ATR14")
     s = s.replace("1.0*ATR14", "1.0×ATR14")
     return s
 
@@ -141,6 +142,15 @@ def _format_strategy_status_overview_html(report: ScanRunReport) -> str:
         return ""
 
     allowed_families = StandardRiskGate().allowed_families(report.market_context)
+    regime_id = report.market_context.regime_id if report.market_context else "unknown"
+    blocked_reason_map = {
+        "bear_defensive": "⛔ 已屏蔽（大盘弱势防守）",
+        "overbought_caution": "⛔ 已屏蔽（大盘偏热警戒）",
+        "pullback_accumulation": "⛔ 已屏蔽（大盘回踩洗盘）",
+        "unknown": "⛔ 已屏蔽（大盘风控门禁）",
+    }
+    blocked_label = blocked_reason_map.get(regime_id, "⛔ 已屏蔽（大盘风控门禁）")
+
     hit_counts: Dict[str, int] = {}
     for cand in report.standard_candidates:
         for sid in cand.matched_strategy_ids:
@@ -161,7 +171,7 @@ def _format_strategy_status_overview_html(report: ScanRunReport) -> str:
             status_badge = (
                 "<span style='background-color:#fef3c7;color:#92400e;border:1px solid #fcd34d;"
                 "font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;white-space:nowrap;'>"
-                "⛔ 大盘防守门禁关闭</span>"
+                f"{blocked_label}</span>"
             )
         else:
             cnt = hit_counts.get(sid, 0)
@@ -299,13 +309,13 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
 
     regime_id = ctx.regime_id if ctx else "unknown"
     if regime_id == "bull_attack":
-        gate_note = "多头环境：5 个正常股策略族全部放行"
+        gate_note = "多头进攻：5 个正常股策略族全部放行"
     elif regime_id == "overbought_caution":
-        gate_note = "偏热预警：关闭追高突破，保留成长/回踩/扩张/背离"
+        gate_note = "偏热警戒：屏蔽 TTM 挤压，放行成长 / 突破 / 回踩 / 背离"
     elif regime_id == "bear_defensive":
-        gate_note = "弱势防守：突破与趋势进攻策略已由门禁自动关闭，仅保留超跌均值回归"
+        gate_note = "弱势防守：屏蔽进攻与趋势策略，仅放行 MACD 水下底背离"
     else:
-        gate_note = "分化蓄力：按结构止损精选高确定性候选"
+        gate_note = "回踩洗盘：屏蔽追高突破与 TTM 挤压，放行成长 / 回踩 / 背离"
 
     top_picks = report.standard_candidates[:5]
     picks_html_list: List[str] = []

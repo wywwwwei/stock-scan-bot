@@ -1,97 +1,174 @@
-from typing import List
-import requests
-import pandas as pd
+from dataclasses import dataclass, field
+from typing import Dict, List, Mapping, Optional, Tuple
 import io
+import pandas as pd
+import requests
 
-from scanner.prefilter_datasource import YahooBatchPrefilterDataSource
+from scanner.config.scan import INCLUDE_ETFS
 from scanner.fields import FieldKey
-from scanner.config.scan import (
-    ENABLE_PREFILTER,
-    PREFILTER_MIN_CLOSE_PRICE,
-    PREFILTER_MIN_DOLLAR_VOLUME,
-    PREFILTER_BATCH_SIZE,
-    PREFILTER_SLEEP_SEC,
-    INCLUDE_ETFS,
-)
+
 
 NASDAQ_LIST_URL = "https://www.nasdaqtrader.com/dynamic/symdir/nasdaqlisted.txt"
 
+# 仅根据官方 Security Name 明确语义过滤非普通股衍生品（不再使用 5 字母后缀猜测规则，修复 B03 / M03）
+NON_COMMON_SECURITY_NAME_PATTERNS: Tuple[Tuple[str, str], ...] = (
+    ("WARRANT", r"\bwarrants?\b"),
+    ("RIGHT", r"\brights?\b"),
+    ("UNIT", r"\bunits?\b"),
+    ("PREFERRED", r"\bpreferred\b"),
+    ("DEBENTURE", r"\bdebentures?\b"),
+    ("NOTE", r"\bnotes?\b"),
+    ("BOND", r"\bbonds?\b"),
+    ("DEBT_MATURITY", r"\bdue \d{4}\b"),
+    ("DEBT_COUPON", r"%\s*(?:subordinated|convertible|senior)"),
+)
 
-def clean_nasdaq_symbols(df: pd.DataFrame) -> List[str]:
+
+@dataclass(frozen=True)
+class UniverseCleanReport:
     """
-    清洗 NASDAQ 股票列表：
-    1. 剔除末尾元数据行（如 File Creation Time）与空代码；
-    2. 剔除测试代码（Test Issue == 'Y'）；
-    3. 剔除 ETF 基金（当 INCLUDE_ETFS 为 False 时）；
-    4. 剔除权证（Warrant）、认股权（Right）、单位（Unit）及优先股（Preferred）等非普通股衍生品种；
-    5. 剔除 5 位以 W/R/U 结尾的代码或包含特殊符号的代码。
+    结构化股票池清洗报告：包含保留标的、证券元数据、按原因分组的过滤计数与样本 (M03)。
     """
+
+    initial_count: int
+    symbols: Tuple[str, ...]
+    metadata: Mapping[str, Dict[str, str]]
+    drop_counts: Mapping[str, int] = field(default_factory=dict)
+    drop_samples: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
+
+
+def clean_nasdaq_symbols_detailed(
+    df: pd.DataFrame,
+    include_etfs: Optional[bool] = None,
+    sample_limit: int = 5,
+) -> UniverseCleanReport:
+    """
+    使用 Nasdaq 官方字段与 Security Name 清洗股票列表 (M03 / B03)：
+    1. 剔除空代码与末尾元数据行 (File Creation Time)；
+    2. 剔除测试代码 (Test Issue == 'Y')；
+    3. 剔除 NextShares (NextShares == 'Y')；
+    4. 按配置剔除 ETF (ETF == 'Y')；
+    5. 依据 Security Name 明确语义剔除权证、认股权、Unit、优先股、债券与票据；
+    6. 保留所有合法 1~5 字母普通股（包括 GOOGL、BATRK、FWONK 等），绝不按 5 字母末尾字符猜测删除。
+    """
+    if include_etfs is None:
+        include_etfs = INCLUDE_ETFS
+
     if df is None or df.empty or "Symbol" not in df.columns:
-        return []
+        return UniverseCleanReport(initial_count=0, symbols=(), metadata={})
 
     initial_count = len(df)
+    drop_counts: Dict[str, int] = {}
+    drop_samples_list: Dict[str, List[str]] = {}
+    kept_symbols: List[str] = []
+    metadata: Dict[str, Dict[str, str]] = {}
 
-    # 1. 过滤空值与文件末尾元数据行
-    df = df.dropna(subset=["Symbol"])
-    df = df[df["Symbol"].astype(str).str.strip().ne("")]
-    df = df[
-        ~df["Symbol"]
-        .astype(str)
-        .str.contains("File Creation Time", case=False, na=False)
+    def _record_drop(reason: str, sym: str) -> None:
+        drop_counts[reason] = drop_counts.get(reason, 0) + 1
+        samples = drop_samples_list.setdefault(reason, [])
+        if len(samples) < sample_limit:
+            samples.append(sym or "<EMPTY>")
+
+    import re
+
+    compiled_patterns = [
+        (reason, re.compile(pattern, re.IGNORECASE))
+        for reason, pattern in NON_COMMON_SECURITY_NAME_PATTERNS
     ]
 
-    # 2. 过滤测试代码 (Test Issue == 'Y')
-    if "Test Issue" in df.columns:
-        df = df[df["Test Issue"].astype(str).str.strip().str.upper() != "Y"]
+    for _, row in df.iterrows():
+        raw_sym = row.get("Symbol")
+        if pd.isna(raw_sym):
+            _record_drop("EMPTY_SYMBOL", "")
+            continue
+        sym = str(raw_sym).strip()
+        if not sym:
+            _record_drop("EMPTY_SYMBOL", "")
+            continue
+        if "file creation time" in sym.lower():
+            _record_drop("METADATA_ROW", sym)
+            continue
 
-    # 3. 过滤 ETF（当 INCLUDE_ETFS 为 False 时，仅保留普通个股）
-    if not INCLUDE_ETFS and "ETF" in df.columns:
-        df = df[df["ETF"].astype(str).str.strip().str.upper() != "Y"]
+        # 仅保留字母组成的代码（排除包含特殊符号的非法测试/临时代码），允许 1~5 位合法代码
+        if not sym.isalpha():
+            _record_drop("NON_ALPHA_SYMBOL", sym)
+            continue
 
-    # 3. 基于 Security Name 过滤权证、认股权、单位、债券及优先股等衍生品种
-    if "Security Name" in df.columns:
-        name_series = df["Security Name"].astype(str).str.lower()
-        exclude_patterns = [
-            r"\bwarrants?\b",
-            r"\brights?\b",
-            r"\bunits?\b",
-            r"\bpreferred\b",
-            r"\bdebentures?\b",
-            r"\bnotes?\b",
-            r"\bbonds?\b",
-            r"\bdue \d{4}\b",
-            r"%\s*(?:subordinated|convertible|senior)",
-        ]
-        combined_pattern = "|".join(exclude_patterns)
-        df = df[~name_series.str.contains(combined_pattern, regex=True, na=False)]
+        # 官方字段：Test Issue
+        test_issue = str(row.get("Test Issue", "N")).strip().upper()
+        if test_issue == "Y":
+            _record_drop("TEST_ISSUE", sym)
+            continue
 
-    # 4. 基于代码特征过滤（5位以衍生品标识结尾的代码：W/R/U/Z/L/P/O/N/M/K/J/V 等）
-    symbol_series = df["Symbol"].astype(str).str.strip()
-    is_alpha = symbol_series.str.isalpha()
-    is_derivative_suffix = (symbol_series.str.len() == 5) & (
-        symbol_series.str.upper().str.endswith(
-            ("W", "R", "U", "Z", "L", "P", "O", "N", "M", "K", "J", "V")
-        )
-    )
+        # 官方字段：NextShares
+        next_shares = str(row.get("NextShares", "N")).strip().upper()
+        if next_shares == "Y":
+            _record_drop("NEXTSHARES", sym)
+            continue
 
-    df = df[is_alpha & (~is_derivative_suffix)]
+        # 官方字段：ETF
+        etf_flag = str(row.get("ETF", "N")).strip().upper()
+        if not include_etfs and etf_flag == "Y":
+            _record_drop("ETF", sym)
+            continue
 
-    symbols = df["Symbol"].astype(str).str.strip().tolist()
-    filtered_count = initial_count - len(symbols)
-    target_type = "普通正股" if not INCLUDE_ETFS else "有效标的(含ETF)"
-    etf_info = "/ETF" if not INCLUDE_ETFS else ""
+        # 官方字段：Security Name 明确分类
+        sec_name = "" if pd.isna(row.get("Security Name")) else str(row.get("Security Name")).strip()
+        matched_drop = None
+        if sec_name:
+            for reason, regex in compiled_patterns:
+                if regex.search(sec_name):
+                    matched_drop = f"SECURITY_NAME:{reason}"
+                    break
+        if matched_drop:
+            _record_drop(matched_drop, sym)
+            continue
+
+        sym_upper = sym.upper()
+        if sym_upper not in metadata:
+            kept_symbols.append(sym_upper)
+            metadata[sym_upper] = {
+                "symbol": sym_upper,
+                "security_name": sec_name,
+                "market_category": str(row.get("Market Category", "")).strip(),
+                "financial_status": str(row.get("Financial Status", "")).strip(),
+                "etf": etf_flag,
+            }
+
+    drop_samples = {k: tuple(v) for k, v in drop_samples_list.items()}
+    total_dropped = sum(drop_counts.values())
+    target_type = "普通正股" if not include_etfs else "有效标的(含ETF)"
     print(
         f"[INFO] NASDAQ 标的清洗完成: 原始 {initial_count} 只，"
-        f"剔除 {filtered_count} 只衍生品/测试代码{etf_info}，保留{target_type} {len(symbols)} 只"
+        f"剔除 {total_dropped} 只，保留{target_type} {len(kept_symbols)} 只"
     )
-    return symbols
+    if drop_counts:
+        summary_parts = [
+            f"{k}={v}(样本:{','.join(drop_samples.get(k, ()))})"
+            for k, v in sorted(drop_counts.items())
+        ]
+        print(f"[INFO] 标的过滤明细: {' | '.join(summary_parts)}")
+
+    return UniverseCleanReport(
+        initial_count=initial_count,
+        symbols=tuple(kept_symbols),
+        metadata=metadata,
+        drop_counts=drop_counts,
+        drop_samples=drop_samples,
+    )
 
 
-def get_nasdaq_symbols() -> List[str]:
+def clean_nasdaq_symbols(
+    df: pd.DataFrame,
+    include_etfs: Optional[bool] = None,
+) -> List[str]:
+    """向后兼容封装：返回清洗后的股票代码列表。"""
+    return list(clean_nasdaq_symbols_detailed(df, include_etfs=include_etfs).symbols)
+
+
+def fetch_nasdaq_universe_report(include_etfs: Optional[bool] = None) -> UniverseCleanReport:
     """
-    从 NASDAQ 官方下载 nasdaqlisted.txt，解析并清洗股票代码列表。
-
-    :return: 股票代码列表（可能为空）
+    从 NASDAQ 官方下载 nasdaqlisted.txt 并返回结构化清洗报告。
     """
     try:
         print("[INFO] 下载 NASDAQ 股票列表...")
@@ -99,123 +176,25 @@ def get_nasdaq_symbols() -> List[str]:
         response.raise_for_status()
 
         df = pd.read_csv(io.StringIO(response.text), sep="|")
-
         if "Symbol" not in df.columns:
             print("[ERROR] NASDAQ 文件中不存在 Symbol 列")
-            return []
+            return UniverseCleanReport(initial_count=0, symbols=(), metadata={})
 
-        return clean_nasdaq_symbols(df)
+        return clean_nasdaq_symbols_detailed(df, include_etfs=include_etfs)
 
     except requests.exceptions.RequestException as e:
         print(f"[ERROR] 下载 NASDAQ 股票列表失败: {e}")
-        return []
-
+        return UniverseCleanReport(initial_count=0, symbols=(), metadata={})
     except pd.errors.EmptyDataError:
         print("[ERROR] NASDAQ 股票文件为空或格式错误")
-        return []
-
+        return UniverseCleanReport(initial_count=0, symbols=(), metadata={})
     except Exception as e:
         print(f"[ERROR] 解析 NASDAQ 股票列表异常: {e}")
-        return []
+        return UniverseCleanReport(initial_count=0, symbols=(), metadata={})
 
 
-def resolve_stock_universe(target_stocks: List[str]) -> List[str]:
-    """
-    构建最终扫描股票池（Universe）。
-
-    决策规则（按优先级）：
-    1. 若 TARGET_STOCKS 非空：
-       - 仅扫描用户显式指定的股票
-       - 只保留其中实际存在于 NASDAQ 的代码
-       - 不应用 Prefilter（完全尊重用户选择）
-
-    2. 若 TARGET_STOCKS 为空：
-       - 若 ENABLE_PREFILTER = True：
-           使用「全量 NASDAQ + Prefilter」自动缩小股票池
-       - 若 ENABLE_PREFILTER = False：
-           直接扫描全量 NASDAQ 股票（不做任何预过滤）
-
-    设计说明：
-    - Prefilter 仅用于缩小股票池规模，降低后续扫描成本
-    - Prefilter 不参与任何策略判断
-    - Prefilter 只在“扫描全市场”时生效
-
-    :param target_stocks:
-        用户显式指定的股票列表（可为空）
-    :return:
-        最终用于扫描的股票代码列表
-    """
-    all_symbols = get_nasdaq_symbols()
-
-    if not all_symbols:
-        print("[ERROR] 无法获取 NASDAQ 股票列表，终止扫描")
-        return []
-
-    # ===== 用户显式指定股票（不应用 Prefilter）=====
-    if target_stocks:
-        print(f"[INFO] 使用 TARGET_STOCKS，共 {len(target_stocks)} 只")
-        valid = [s for s in target_stocks if s in all_symbols]
-        print(f"[INFO] 过滤后有效股票 {len(valid)} / {len(target_stocks)}")
-        return valid
-
-    # ===== 全量 NASDAQ（是否启用 Prefilter）=====
-    if not ENABLE_PREFILTER:
-        print(
-            "[INFO] TARGET_STOCKS 为空，但已关闭 Prefilter，"
-            f"将直接扫描全量 NASDAQ（{len(all_symbols)} 只）"
-        )
-        return all_symbols
-
-    return build_universe_with_prefilter(all_symbols)
-
-
-def build_universe_with_prefilter(all_symbols: List[str]) -> List[str]:
-    """
-    基于全量 NASDAQ 股票列表，应用基础 Prefilter 构建扫描股票池。
-
-    设计说明：
-    - 仅在 TARGET_STOCKS 为空且 ENABLE_PREFILTER=True 时调用
-    - 每只股票仅使用「最近一个已完成交易日」的数据
-    - Prefilter 目标是：
-        用极低的判断成本，显著减少后续 run 阶段的 HTTP 请求数量
-
-    Prefilter 不做的事情：
-    - 不计算技术指标
-    - 不参与策略逻辑
-    - 不保证精确，只保证“足够粗”
-
-    :param all_symbols:
-        全量 NASDAQ 股票代码列表
-    :return:
-        通过 Prefilter 的股票列表
-    """
-
-    print("[INFO] TARGET_STOCKS 为空，将扫描全量 NASDAQ，并应用 Prefilter")
-    print(
-        f"[INFO] Prefilter 条件："
-        f"最低成交额={PREFILTER_MIN_DOLLAR_VOLUME:,.0f} USD，"
-        f"最低收盘价={PREFILTER_MIN_CLOSE_PRICE}"
-    )
-
-    datasource = YahooBatchPrefilterDataSource(
-        batch_size=PREFILTER_BATCH_SIZE,
-        sleep_sec=PREFILTER_SLEEP_SEC,
-    )
-    bars = datasource.fetch_last_completed_bars(all_symbols)
-
-    filtered = [
-        symbol
-        for symbol, bar in bars.items()
-        if passes_basic_prefilter(
-            bar,
-            PREFILTER_MIN_DOLLAR_VOLUME,
-            PREFILTER_MIN_CLOSE_PRICE,
-        )
-    ]
-
-    datasource.stats.print_summary("Prefilter (Yahoo Batch)")
-
-    return filtered
+def get_nasdaq_symbols(include_etfs: Optional[bool] = None) -> List[str]:
+    return list(fetch_nasdaq_universe_report(include_etfs=include_etfs).symbols)
 
 
 def passes_basic_prefilter(
@@ -224,14 +203,8 @@ def passes_basic_prefilter(
     min_close_price: float,
 ) -> bool:
     """
-    基础流动性 / 价格预过滤（单日级别）。
-
-    使用约定：
-    - bar 必须是「最近一个已完成交易日」
-    - 不使用盘中或未收盘数据
-    - 不计算任何技术指标
+    基础流动性 / 价格预过滤（单日级别，显式拦截 NaN 与非正价格）。
     """
-
     if bar is None or bar.empty:
         return False
 

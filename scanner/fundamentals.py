@@ -1,0 +1,214 @@
+from datetime import date, datetime
+import threading
+import time
+from typing import Dict, Iterable, List, Optional, Tuple
+import yfinance as yf
+
+from scanner.data_contract import DataError
+from scanner.models.run_manifest import RequestBudget
+from scanner.models.setup import FundamentalSnapshot
+from utils.rate_limiter import RateLimiter
+from utils.request_stat import RequestStats
+
+
+def _parse_date_safe(val: object) -> Optional[date]:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, (int, float)) and val > 0:
+        try:
+            return datetime.utcfromtimestamp(val).date()
+        except Exception:
+            return None
+    try:
+        return datetime.fromisoformat(str(val)[:10]).date()
+    except Exception:
+        return None
+
+
+class FundamentalsProvider:
+    """
+    独立基本面数据提供器 (B09 / M16 / A04)：
+    - 仅由 Orchestrator / StagedPipeline 在 Stage D 为少量候选调用，Strategy 禁止直接触发网络请求；
+    - 拥有独立 RateLimiter 与 RequestBudget.max_fundamental_requests 硬预算；
+    - 仅在单轮运行内使用线程安全内存字典去重，绝不写跨 Run 伪持久 JSON 文件；
+    - 显式记录 reported_at / period_end / available_at 与 is_point_in_time 语义。
+    """
+
+    def __init__(
+        self,
+        max_calls_per_sec: int = 2,
+        budget: Optional[RequestBudget] = None,
+        offline_snapshots: Optional[Dict[str, FundamentalSnapshot]] = None,
+        offline_only: bool = False,
+    ) -> None:
+        self._limiter = RateLimiter(1, 1.0 / max(1, max_calls_per_sec))
+        self.budget = budget or RequestBudget()
+        self.stats = RequestStats()
+        self._lock = threading.Lock()
+        self._memory_cache: Dict[str, FundamentalSnapshot] = dict(offline_snapshots or {})
+        self.offline_only = offline_only
+        self.requests_used: int = 0
+        self.in_run_reuses: int = 0
+        self.budget_exhausted: bool = False
+
+    def _consume_budget(self) -> bool:
+        with self._lock:
+            if self.requests_used >= self.budget.max_fundamental_requests:
+                self.budget_exhausted = True
+                return False
+            self.requests_used += 1
+            return True
+
+    def get_snapshot(
+        self,
+        symbol: str,
+        *,
+        as_of_session: Optional[date] = None,
+        require_point_in_time: bool = False,
+    ) -> Tuple[Optional[FundamentalSnapshot], Optional[DataError]]:
+        with self._lock:
+            cached = self._memory_cache.get(symbol)
+            if cached is not None:
+                self.in_run_reuses += 1
+                if require_point_in_time:
+                    if not cached.is_point_in_time or cached.available_at is None:
+                        return None, DataError(
+                            symbol=symbol,
+                            stage="fundamentals",
+                            code="NON_POINT_IN_TIME",
+                            message="Fundamental snapshot lacks point-in-time available_at",
+                        )
+                    if as_of_session is not None and cached.available_at > as_of_session:
+                        return None, DataError(
+                            symbol=symbol,
+                            stage="fundamentals",
+                            code="FUTURE_FUNDAMENTAL_LOOKAHEAD",
+                            message=f"available_at={cached.available_at} > as_of={as_of_session}",
+                        )
+                return cached, None
+
+        if require_point_in_time:
+            return None, DataError(
+                symbol=symbol,
+                stage="fundamentals",
+                code="MISSING_PIT_FUNDAMENTALS",
+                message="Live yfinance ticker.info is not point-in-time and cannot be used in historical backtest",
+            )
+
+        if self.offline_only:
+            return None, DataError(
+                symbol=symbol,
+                stage="fundamentals",
+                code="OFFLINE_FUNDAMENTAL_MISS",
+                message="Offline mode enabled and symbol not in offline snapshots",
+            )
+
+        if not self._consume_budget():
+            return None, DataError(
+                symbol=symbol,
+                stage="fundamentals",
+                code="FUNDAMENTAL_BUDGET_EXHAUSTED",
+                message="Fundamental request budget exhausted",
+            )
+
+        t0 = time.perf_counter()
+        t1 = t0
+        t2 = t0
+        success = False
+        is_429 = is_timeout = False
+
+        try:
+            self._limiter.acquire()
+            t1 = time.perf_counter()
+
+            info = yf.Ticker(symbol).info or {}
+            t2 = time.perf_counter()
+
+            mcap = float(info.get("marketCap") or 0.0)
+            rev_growth = float(info.get("revenueGrowth") or 0.0)
+            eps_growth = float(info.get("earningsGrowth") or 0.0)
+            roe = float(info.get("returnOnEquity") or 0.0)
+            op_margin = float(info.get("operatingMargins") or 0.0)
+            fcf = float(info.get("freeCashflow") or 0.0)
+            sector = str(info.get("sector") or "Unknown")
+
+            period_end = _parse_date_safe(info.get("mostRecentQuarter"))
+            reported_at = _parse_date_safe(info.get("lastFiscalYearEnd")) or period_end
+            next_earnings = _parse_date_safe(info.get("earningsTimestampStart"))
+
+            snap = FundamentalSnapshot(
+                symbol=symbol,
+                market_cap=mcap,
+                rev_growth=rev_growth,
+                eps_growth=eps_growth,
+                roe=roe,
+                op_margin=op_margin,
+                fcf=fcf,
+                sector=sector,
+                reported_at=reported_at,
+                period_end=period_end,
+                available_at=as_of_session,
+                next_earnings_date=next_earnings,
+                is_point_in_time=False,  # ticker.info 是当前快照，不可冒充历史 point-in-time
+                source="yfinance.info",
+            )
+
+            with self._lock:
+                self._memory_cache[symbol] = snap
+            success = mcap > 0
+            self._limiter.on_success()
+            return snap, None
+
+        except Exception as e:
+            t2 = time.perf_counter()
+            msg = str(e).lower()
+            is_429 = "429" in msg or "too many requests" in msg
+            is_timeout = "timeout" in msg
+            if is_429 or is_timeout:
+                self._limiter.on_rate_limit()
+            return None, DataError(
+                symbol=symbol,
+                stage="fundamentals",
+                code="FUNDAMENTAL_FETCH_FAILED",
+                message=str(e),
+            )
+        finally:
+            t_end = time.perf_counter()
+            self.stats.record(
+                success=success,
+                wait_time=t1 - t0,
+                request_time=t2 - t1,
+                total_time=t_end - t0,
+                is_rate_limit=is_429,
+                is_timeout=is_timeout,
+            )
+
+    def fetch_batch(
+        self,
+        symbols: Iterable[str],
+        *,
+        as_of_session: Optional[date] = None,
+        require_point_in_time: bool = False,
+    ) -> Tuple[Dict[str, FundamentalSnapshot], List[DataError], bool]:
+        out: Dict[str, FundamentalSnapshot] = {}
+        errors: List[DataError] = []
+        partial = False
+
+        for sym in dict.fromkeys(symbols):
+            snap, err = self.get_snapshot(
+                sym,
+                as_of_session=as_of_session,
+                require_point_in_time=require_point_in_time,
+            )
+            if snap is not None:
+                out[sym] = snap
+            if err is not None:
+                errors.append(err)
+                if err.code == "FUNDAMENTAL_BUDGET_EXHAUSTED":
+                    partial = True
+
+        return out, errors, partial

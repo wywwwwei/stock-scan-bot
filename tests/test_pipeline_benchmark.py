@@ -1,0 +1,190 @@
+from dataclasses import replace
+from datetime import date, datetime, timezone
+import unittest
+
+from scanner.config.universe_profiles import (
+    MICROCAP_EXPERIMENTAL_CONFIG,
+    STANDARD_EQUITY_CONFIG,
+)
+from scanner.models.run_manifest import RequestBudget
+from scanner.models.setup import FundamentalSnapshot, MicrocapRiskSnapshot
+from scanner.fundamentals import FundamentalsProvider
+from scanner.market_regime import MarketRegimeResult
+from scanner.orchestrator import ScanOrchestrator
+from scanner.providers.microcap_risk_data import MicrocapRiskDataProvider
+from strategy.microcap.penny_base_ignition import PennyBaseIgnitionStrategy
+from strategy.standard.growth_compounder import QualityGrowthTrendStrategy
+from strategy.standard.new_high_breakout import MomentumBreakoutStrategy
+from strategy.standard.trend_continuation import TrendContinuationStrategy
+from strategy.standard.ttm_squeeze import VolatilityExpansionStrategy
+from tests.fixtures.market_data.generators import (
+    FixtureDataSource,
+    make_breakout_fixture,
+    make_microcap_ignition_fixture,
+    make_ohlcv_df,
+    make_pullback_fixture,
+    make_squeeze_fixture,
+    trading_dates_ending_at,
+)
+
+
+class TestPipelineOfflineBenchmark(unittest.TestCase):
+    """
+    M26 离线无网络性能与弹性 Benchmark 门禁：
+    1. 大多数弱势股票在 Stage B (60d) 即被淘汰，不触发 260d 请求；
+    2. 基本面只为最终通过技术门的少量 Growth 候选请求；
+    3. 模拟 1% 请求失败、整批 timeout、429 连续发生、停牌/stale 标的场景；
+    4. 相同录制输入运行两次，候选、分数、排序 100% 一致。
+    """
+
+    def _build_benchmark_universe(self, as_of: date):
+        data = {}
+        # 20 只弱势横盘/下跌正常股：应在 Stage B (60d) 被淘汰，不应请求 260d
+        dates_260 = trading_dates_ending_at(as_of, 260)
+        for i in range(20):
+            closes = [80.0 - j * 0.15 for j in range(260)]
+            data[f"WEAK{i:02d}"] = make_ohlcv_df(dates_260, closes, volumes=[100_000.0] * 260)
+
+        # 3 只强趋势/突破/挤压候选
+        data["BRK01"] = make_breakout_fixture(as_of, n_days=260, base_price=50.0)
+        data["PLB01"] = make_pullback_fixture(as_of, n_days=220, close_offset_from_ma20=0.002)
+        data["SQZ01"] = make_squeeze_fixture(as_of, n_days=65, positive_momentum=True)
+
+        # 1 只停牌/Stale 股票（日期落后 3 天）
+        stale_dates = trading_dates_ending_at(date(2026, 12, 9), 70)
+        data["STALE1"] = make_ohlcv_df(stale_dates, [50.0] * 70, volumes=[300_000.0] * 70)
+
+        # 1 只微盘实验股
+        data["MICRO1"] = make_microcap_ignition_fixture(as_of, n_days=70)
+        return data
+
+    def test_staged_elimination_fundamentals_last_and_repeat_determinism(self):
+        as_of = date(2026, 12, 14)
+        obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        data = self._build_benchmark_universe(as_of)
+        symbols = sorted(data.keys())
+
+        funds = {
+            "BRK01": FundamentalSnapshot(
+                symbol="BRK01",
+                market_cap=20_000_000_000.0,
+                rev_growth=0.30,
+                eps_growth=0.35,
+                roe=0.25,
+                op_margin=0.20,
+                fcf=1_000_000_000.0,
+                sector="Technology",
+                available_at=as_of,
+                is_point_in_time=True,
+            )
+        }
+        std_strats = [
+            QualityGrowthTrendStrategy(),
+            MomentumBreakoutStrategy(),
+            TrendContinuationStrategy(),
+            VolatilityExpansionStrategy(),
+        ]
+
+        bull_regime = MarketRegimeResult(
+            regime_id="bull_attack",
+            regime_name="顺风多头进攻期",
+            regime_badge="🚀 多头进攻",
+            temperature="75°C",
+            bias_color="#10b981",
+            tactical_guidance="Bullish",
+            confidence=0.95,
+            as_of_session=as_of,
+        )
+
+        def _run_once():
+            ds = FixtureDataSource(data, fail_symbols={"WEAK19"})  # 模拟局部请求失败
+            fp = FundamentalsProvider(offline_snapshots=funds, offline_only=True)
+            orch = ScanOrchestrator(
+                datasource=ds,
+                standard_strategies=std_strats,
+                fundamentals_provider=fp,
+                standard_profile_config=STANDARD_EQUITY_CONFIG,
+                microcap_profile_config=MICROCAP_EXPERIMENTAL_CONFIG,
+                batch_size=10,
+                skip_market_regime=True,
+            )
+            rep = orch.run(
+                target_stocks=symbols,
+                observed_at=obs,
+                mode="eod",
+                market_regime_override=bull_regime,
+            )
+            return rep, ds, fp
+
+        rep1, ds1, fp1 = _run_once()
+        rep2, _, _ = _run_once()
+
+        # 1. 两次相同输入输出完全一致
+        self.assertEqual(
+            [(c.symbol, c.total_score, c.primary_strategy_id) for c in rep1.standard_candidates],
+            [(c.symbol, c.total_score, c.primary_strategy_id) for c in rep2.standard_candidates],
+        )
+
+        # 2. Stale symbol 被准确计数并排除
+        self.assertGreaterEqual(rep1.metrics.common_stale_symbol_count, 1)
+
+        # 3. Stage B -> Stage C 显著淘汰：绝大多数 WEAK 股票未触发 260 日请求
+        syms_260 = set()
+        for _, syms, days in ds1.call_log:
+            if days >= 200:
+                syms_260.update(syms)
+        self.assertIn("BRK01", syms_260)
+        self.assertLess(len(syms_260), len(symbols) // 2)
+
+        # 4. 基本面仅针对极少数 Growth 技术终选者查询
+        std_pm = rep1.metrics.profile("standard-equity")
+        self.assertLessEqual(std_pm.stage_pass_count.get("stage_d_growth_finalists", 0), 3)
+        self.assertEqual(fp1.requests_used, 0)  # 离线注入命中内存去重
+
+        # 5. Summary 输出包含可观测指标
+        summary_md = rep1.metrics.to_github_summary(str(as_of))
+        self.assertIn("Standard Equity Profile", summary_md)
+        self.assertIn("Stage Pass Counts", summary_md)
+
+    def test_fault_injection_429_and_batch_timeout_degrades_gracefully(self):
+        """M26: 模拟 429 连续发生与整批 timeout 时，二分重试与自适应降速生效且不崩溃。"""
+        as_of = date(2026, 12, 14)
+        obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        data = {
+            "BRK01": make_breakout_fixture(as_of, n_days=260),
+            "SQZ01": make_squeeze_fixture(as_of, n_days=65),
+        }
+        # 第 2 次 batch 模拟 429，第 3 次成功（二分重试后恢复）
+        ds = FixtureDataSource(
+            data,
+            rate_limit_batch_indices={2},
+            budget=RequestBudget(max_batch_requests=20, max_fallback_requests=5),
+        )
+        bull_regime = MarketRegimeResult(
+            regime_id="bull_attack",
+            regime_name="顺风多头进攻期",
+            regime_badge="🚀 多头进攻",
+            temperature="75°C",
+            bias_color="#10b981",
+            tactical_guidance="Bullish",
+            confidence=0.95,
+            as_of_session=as_of,
+        )
+        orch = ScanOrchestrator(
+            datasource=ds,
+            standard_strategies=[VolatilityExpansionStrategy()],
+            batch_size=2,
+            skip_market_regime=True,
+        )
+        rep = orch.run(
+            target_stocks=["BRK01", "SQZ01"],
+            observed_at=obs,
+            mode="eod",
+            market_regime_override=bull_regime,
+        )
+        self.assertGreaterEqual(ds.stats.rate_limit_calls, 1)
+        self.assertIn("SQZ01", [c.symbol for c in rep.standard_candidates])
+
+
+if __name__ == "__main__":
+    unittest.main()

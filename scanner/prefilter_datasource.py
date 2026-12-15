@@ -1,149 +1,94 @@
-from typing import List, Dict
-import time
-
+from datetime import date
+from typing import Dict, List, Optional, Tuple
 import pandas as pd
-import yfinance as yf
 
+from scanner.data_contract import AdjustmentMode, DataError, MarketDataSnapshot
+from scanner.data_quality import DataQualityGate
+from scanner.datasource import YahooFinanceDataSource
 from scanner.fields import FieldKey
+from scanner.session_calendar import CompletedSessionResolver
 from utils.request_stat import RequestStats
 
 
 class YahooBatchPrefilterDataSource:
     """
-    Yahoo Finance 批量 Prefilter 数据源
-
-    用途：
-    - 仅用于构建全量 NASDAQ universe
-    - 基于「上一个完整交易日」
-    - 极大减少 HTTP 请求数量
+    Common Stage A 5日已完成日线批量抓取器 (M01 / M02 / M21)：
+    - 与主数据源共用完全一致的 adjustment_mode；
+    - 通过 DataQualityGate 强制对齐到同一个 as_of_session（禁止盘中未完成日线）；
+    - 保留完整 5d 校验快照供 RunDataContext 与 UniverseClassifier 复用，不再用后即弃。
     """
 
     def __init__(
         self,
-        batch_size: int = 100,
+        batch_size: int = 80,
         timeout_sec: float = 20.0,
         sleep_sec: float = 0.0,
-    ):
-        """
-        :param batch_size: 每批请求的 ticker 数量（建议 50~200）
-        :param timeout_sec: 单次 HTTP 超时
-        :param sleep_sec: 每批请求后的 sleep（防止被 Yahoo 限制）
-        """
+        adjustment_mode: AdjustmentMode = "auto_adjusted",
+        datasource: Optional[YahooFinanceDataSource] = None,
+    ) -> None:
         self.batch_size = batch_size
         self.timeout_sec = timeout_sec
         self.sleep_sec = sleep_sec
+        self.adjustment_mode: AdjustmentMode = adjustment_mode
+        self._datasource = datasource or YahooFinanceDataSource(
+            max_calls_per_sec=4,
+            adjustment_mode=adjustment_mode,
+        )
+        self.stats: RequestStats = self._datasource.stats
 
-        self.stats = RequestStats()
+    def fetch_stage_a_snapshot(
+        self,
+        symbols: List[str],
+        as_of_session: Optional[date] = None,
+        quality_gate: Optional[DataQualityGate] = None,
+    ) -> MarketDataSnapshot:
+        """
+        拉取全市场最近 5 日行情，经过 DataQualityGate 校验并输出不可变 MarketDataSnapshot。
+        """
+        if as_of_session is None:
+            as_of_session = CompletedSessionResolver().resolve().as_of_session
 
-    # ===============================
-    # Public API
-    # ===============================
+        gate = quality_gate or DataQualityGate()
+        print(
+            f"[INFO] Common Stage A (5d, adj={self.adjustment_mode}, as_of={as_of_session}): "
+            f"{len(symbols)} symbols (batch_size={self.batch_size})"
+        )
+
+        raw_dfs, req_errors, partial = self._datasource.fetch_histories_governed(
+            symbols,
+            days=5,
+            batch_size=self.batch_size,
+            timeout_sec=self.timeout_sec,
+            stage="stage_a_5d",
+            allow_fallback=False,  # 全市场粗筛不逐只 fallback，防止风暴
+        )
+
+        return gate.validate_batch(
+            raw_bars=raw_dfs,
+            expected_symbols=symbols,
+            as_of_session=as_of_session,
+            expected_adjustment_mode=self.adjustment_mode,
+            provider=self._datasource.provider_name,
+            interval="1d",
+            stage="stage_a_5d",
+            partial=partial,
+            upstream_errors=req_errors,
+        )
 
     def fetch_last_completed_bars(
         self,
         symbols: List[str],
+        as_of_session: Optional[date] = None,
     ) -> Dict[str, pd.Series]:
-        """
-        批量获取每只股票「上一个完整交易日」的数据
-
-        :return:
-            {
-                "AAPL": pd.Series,
-                "MSFT": pd.Series,
-                ...
-            }
-        """
+        """向后兼容封装：返回按 as_of_session 校验对齐的最新已完成交易日 Bar。"""
+        snapshot = self.fetch_stage_a_snapshot(symbols, as_of_session=as_of_session)
         results: Dict[str, pd.Series] = {}
-
-        total = len(symbols)
-        batches = [
-            symbols[i : i + self.batch_size] for i in range(0, total, self.batch_size)
-        ]
-
-        print(
-            f"[INFO] Yahoo Batch Prefilter: "
-            f"{total} symbols → {len(batches)} batches "
-            f"(batch_size={self.batch_size})"
-        )
-
-        for idx, batch in enumerate(batches, start=1):
-            t0 = time.perf_counter()
-            t1 = t0
-            success = False
-
-            try:
-                df = yf.download(
-                    tickers=" ".join(batch),
-                    period="5d",
-                    interval="1d",
-                    group_by="ticker",
-                    auto_adjust=False,
-                    threads=False,
-                    progress=False,
-                    timeout=self.timeout_sec,
-                )
-                t1 = time.perf_counter()
-
-                if df is None or df.empty:
-                    raise RuntimeError("empty dataframe")
-
-                self._extract_last_completed_day(df, batch, results)
-
-                success = True
-
-            except Exception as e:
-                print(f"[WARN] Yahoo batch prefilter failed: {e}")
-
-            finally:
-                t2 = time.perf_counter()
-
-                self.stats.record(
-                    success=success,
-                    wait_time=0.0,
-                    request_time=(t1 - t0),
-                    total_time=(t2 - t0),
-                )
-
-                if self.sleep_sec > 0:
-                    time.sleep(self.sleep_sec)
-
-                if idx % 5 == 0 or idx == len(batches):
-                    print(f"[INFO] Prefilter batch progress " f"{idx}/{len(batches)}")
-
+        for sym, view in snapshot.bars.items():
+            last = view.last_row()
+            results[sym] = pd.Series(
+                {
+                    FieldKey.CLOSE.value: float(last["Close"]),
+                    FieldKey.VOLUME.value: float(last["Volume"]),
+                }
+            )
         return results
-
-    def _extract_last_completed_day(
-        self,
-        df: pd.DataFrame,
-        batch: List[str],
-        out: Dict[str, pd.Series],
-    ) -> None:
-        """
-        从 yf.download 的结果中，提取每个 symbol 的最新有效交易日数据
-        """
-        for symbol in batch:
-            try:
-                if symbol not in df.columns.get_level_values(0):
-                    continue
-
-                sub = df[symbol].dropna(subset=["Close"])
-                sub = sub[sub["Close"] > 0]
-                if sub.empty:
-                    continue
-
-                bar = sub.iloc[-1]  # 最新有效交易日
-                close_val = float(bar["Close"])
-                vol_val = float(bar["Volume"]) if "Volume" in bar and pd.notna(bar["Volume"]) else 0.0
-
-                if pd.isna(close_val) or pd.isna(vol_val):
-                    continue
-
-                out[symbol] = pd.Series(
-                    {
-                        FieldKey.CLOSE.value: close_val,
-                        FieldKey.VOLUME.value: vol_val,
-                    }
-                )
-
-            except Exception:
-                continue

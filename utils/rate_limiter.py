@@ -1,32 +1,35 @@
+import random
 import threading
 import time
 
 
 class RateLimiter:
     """
-    线程安全的速率限制器（令牌桶的简化实现）
-
-    用于限制在指定时间窗口内的最大调用次数，防止
-    yfinance / Yahoo Finance 接口被高频访问触发反爬。
+    线程安全的自适应速率限制器 (M23)：
+    - 支持固定令牌窗口限流；
+    - 收到 429 / timeout 时动态扩大限流间隔（降速），连续成功后缓慢恢复。
     """
 
-    def __init__(self, max_calls: int, period: float):
-        """
-        :param max_calls: 在一个 period 时间窗口内允许的最大调用次数
-        :param period: 时间窗口长度（秒）
-        """
-        self.max_calls = max_calls
-        self.period = period
+    def __init__(
+        self,
+        max_calls: int,
+        period: float,
+        max_backoff_multiplier: float = 8.0,
+    ):
+        self.max_calls = max(1, int(max_calls))
+        self.base_period = float(period)
+        self.period = float(period)
+        self.max_backoff_multiplier = max_backoff_multiplier
         self.lock = threading.Lock()
-        self.calls = []
+        self.calls: list[float] = []
+        self._consecutive_successes: int = 0
+        self.rate_limit_events: int = 0
 
-    def acquire(self):
+    def acquire(self) -> float:
         """
-        获取一次调用许可。
-
-        如果在当前时间窗口内调用次数已达上限，
-        则阻塞当前线程直到可以安全调用。
+        获取一次调用许可，返回实际等待秒数。
         """
+        waited = 0.0
         with self.lock:
             now = time.time()
             self.calls = [t for t in self.calls if now - t < self.period]
@@ -35,5 +38,35 @@ class RateLimiter:
                 sleep_time = self.period - (now - self.calls[0])
                 if sleep_time > 0:
                     time.sleep(sleep_time)
+                    waited = sleep_time
 
             self.calls.append(time.time())
+        return waited
+
+    def on_rate_limit(self) -> float:
+        """收到 429 或超时时动态降速并返回当前周期。"""
+        with self.lock:
+            self.rate_limit_events += 1
+            self._consecutive_successes = 0
+            max_period = self.base_period * self.max_backoff_multiplier
+            self.period = min(max_period, max(self.base_period, self.period * 1.75))
+            return self.period
+
+    def on_success(self) -> float:
+        """连续稳定成功后缓慢恢复到基准速率。"""
+        with self.lock:
+            self._consecutive_successes += 1
+            if self._consecutive_successes >= 5 and self.period > self.base_period:
+                self.period = max(self.base_period, self.period * 0.85)
+                self._consecutive_successes = 0
+            return self.period
+
+
+def compute_jittered_backoff(
+    attempt: int,
+    base_delay: float = 0.5,
+    max_delay: float = 8.0,
+) -> float:
+    """带随机抖动的指数退避（秒）。"""
+    exp = min(max_delay, base_delay * (2 ** max(0, attempt)))
+    return exp * random.uniform(0.5, 1.0)

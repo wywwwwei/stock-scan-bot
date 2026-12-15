@@ -1,101 +1,71 @@
+import os
 from typing import Dict, List
-from strategy.growth_compounder import GrowthCompounderStrategy
-from strategy.volume_surge import VolumeSurgeStrategy
-from strategy.ma_cross import MACrossStrategy
-from strategy.cd_signal import CDSignalStrategy
-from strategy.trend_pullback import TrendPullbackStrategy
-from strategy.new_high_breakout import NewHighBreakoutStrategy
-from strategy.ttm_squeeze import TTMSqueezeStrategy
-from strategy.pocket_pivot import PocketPivotStrategy
-from strategy.rsi_divergence import RSIDivergenceReboundStrategy
-from strategy.penny_base_ignition import PennyBaseIgnitionStrategy
-from strategy.penny_stealth_accumulation import PennyStealthAccumulationStrategy
-from strategy.penny_wyckoff_spring import PennyWyckoffSpringStrategy
-from strategy.penny_inside_bar_retest import PennyInsideBarRetestStrategy
 
-# 业务扫描配置（股票池 / 策略 / 并发 / 速率）
+from scanner.data_contract import AdjustmentMode
+from scanner.models.run_manifest import RequestBudget
+from strategy.microcap.penny_base_ignition import PennyBaseIgnitionStrategy
+from strategy.standard.growth_compounder import QualityGrowthTrendStrategy
+from strategy.standard.mean_reversion_exhaustion import MeanReversionExhaustionStrategy
+from strategy.standard.new_high_breakout import MomentumBreakoutStrategy
+from strategy.standard.trend_continuation import TrendContinuationStrategy
+from strategy.standard.ttm_squeeze import VolatilityExpansionStrategy
 
-# ===== 默认策略（未在 STOCK_STRATEGY_MAP 中单独指定的股票使用）=====
-EXECUTE_STRATEGIES = [
-    GrowthCompounderStrategy(),
-    CDSignalStrategy(),
-    MACrossStrategy(),
-    VolumeSurgeStrategy(),
-    TrendPullbackStrategy(),
-    NewHighBreakoutStrategy(),
-    TTMSqueezeStrategy(),
-    PocketPivotStrategy(),
-    RSIDivergenceReboundStrategy(),
-    PennyBaseIgnitionStrategy(),
-    PennyStealthAccumulationStrategy(),
-    PennyWyckoffSpringStrategy(),
-    PennyInsideBarRetestStrategy(),
+# ==============================================================================
+# 业务扫描配置（按 Profile 隔离：默认仅启用 5 个正交正常股策略族，仙股实验分支默认关闭）
+# ==============================================================================
+
+# 强制统一复权口径 ("auto_adjusted" | "raw")，批量/单股回退/预过滤全部共用 (M02 / A02)
+ADJUSTMENT_MODE: AdjustmentMode = "auto_adjusted"
+
+# ===== 正常股默认策略族（5 个正交策略族，M11~M14）=====
+STANDARD_STRATEGIES = [
+    QualityGrowthTrendStrategy(),
+    MomentumBreakoutStrategy(),
+    TrendContinuationStrategy(),
+    VolatilityExpansionStrategy(),
+    MeanReversionExhaustionStrategy(),
 ]
 
-# ===== 股票 → 策略 映射（可覆盖默认策略）=====
-# key为股票代码，value为策略实例列表。
-# 如果股票不在这个映射中，则使用 EXECUTE_STRATEGIES
-STOCK_STRATEGY_MAP: Dict[str, List] = {
-    # "AAPL": [VolumeSurgeStrategy()], # AAPL只扫描成交量
-    # "MSFT": [MACrossStrategy(), CDSignalStrategy()], # MSFT扫描均线和CD
-    # "ZYME": [CDSignalStrategy()], # ZYME只扫描CD
-}
+# 向后兼容别名
+EXECUTE_STRATEGIES = STANDARD_STRATEGIES
+
+# ===== 仙股实验分支（默认关闭，仅在显式开启且具备完整风险数据时运行，M07 / M15）=====
+ENABLE_MICROCAP_EXPERIMENTAL: bool = (
+    os.getenv("ENABLE_MICROCAP_EXPERIMENTAL", "false").lower() == "true"
+)
+MICROCAP_EXPERIMENTAL_STRATEGIES = [
+    PennyBaseIgnitionStrategy(),
+]
+
+# ===== 股票 → 策略 映射（保留结构以备定制）=====
+STOCK_STRATEGY_MAP: Dict[str, List] = {}
 
 # ===== 扫描股票池 =====
-# 留空([])则扫描所有股票
-TARGET_STOCKS: List[str] = [
-    # "AAPL", "MSFT", "GOOGL" # 示例：只扫描这几只股票
-    # 如果列表为空，则扫描所有股票
-]
+# 留空([])则扫描全量清洗后的 NASDAQ 普通股
+TARGET_STOCKS: List[str] = []
 
-# 是否在扫描股票池中包含 ETF
-# - True : 包含各类 ETF 基金（如 TQQQ, SOXL, 行业与杠杆 ETF 等）
-# - False: 自动剔除 ETF，仅扫描真正的公司普通个股（默认推荐）
+# 是否在扫描股票池中包含 ETF（默认 False，仅保留普通正股）
 INCLUDE_ETFS: bool = False
 
-# ===== Prefilter 参数（仅用于扫描全量 NASDAQ 时）=====
-#
-# Prefilter 的定位：
-# - 仅作为“股票池入口的粗过滤”
-# - 目的是大幅减少后续策略阶段的扫描数量
-# - 不参与任何策略判断，也不计算技术指标
-#
-# 注意：
-# - Prefilter 只在 TARGET_STOCKS 为空时生效
-# - 如果用户显式指定了 TARGET_STOCKS，将完全跳过 Prefilter
-
-# Prefilter 开关
-# 是否在扫描「全量 NASDAQ」时启用 Prefilter
-# - True : 启用（默认，推荐）
-# - False: 完全关闭，直接扫描全量 NASDAQ
-ENABLE_PREFILTER: bool = True
-
-# 最低单日成交额（美元）
-# 用于剔除：
-# - 流动性极差的股票
-# - 几乎没有交易的壳股 / 僵尸股
-PREFILTER_MIN_DOLLAR_VOLUME = 2_000_000
-# 最低收盘价
-# 用于剔除：
-# - 仙股（Penny Stocks），长期小于1可能有退市风险
-# - 容易出现极端波动 / 数据噪声的标的
-PREFILTER_MIN_CLOSE_PRICE = 1
-
-# Prefilter 批处理大小（建议 60~100，避免单批过大或过碎）
+# ===== Common Stage A & 分阶段请求配置 =====
 PREFILTER_BATCH_SIZE: int = 80
+PREFILTER_SLEEP_SEC: float = 0.0
 
-# 批次之间的休眠间隔（秒，主动冷却避免触发 Yahoo 429 限流）
-PREFILTER_SLEEP_SEC: float = 0.3
+HISTORY_BATCH_SIZE: int = 40
+HISTORY_BATCH_SLEEP_SEC: float = 0.0
+HISTORY_TIMEOUT_SEC: float = 30.0
 
-# ===== 并发参数 =====
-SCAN_MAX_WORKERS: int = 10
-
-# ===== yfinance 限流参数 =====
+# ===== 并发与限流配置 =====
+SCAN_MAX_WORKERS: int = 8
 YF_MAX_CALLS_PER_SEC: int = 4
+MAX_BATCH_CONCURRENCY: int = 2
 
-# ===== 历史行情批量拉取参数 =====
-# 采用“受控小批次 + 批次间充分休眠”模式，大幅减少 HTTP 请求数，同时避免 429 限流
-HISTORY_BATCH_SIZE: int = 40          # 历史数据每批请求的股票数量（建议 30~50）
-HISTORY_BATCH_SLEEP_SEC: float = 1.0  # 批次之间的休眠间隔（秒，建议 1.0~1.5 秒）
-HISTORY_TIMEOUT_SEC: float = 30.0     # 单批 HTTP 超时时间（秒）
-
+# ===== 单次 Run 硬请求预算 (M22 / A07) =====
+DEFAULT_REQUEST_BUDGET = RequestBudget(
+    max_batch_requests=250,
+    max_fallback_requests=40,
+    max_fundamental_requests=40,
+    max_microcap_enrichment_requests=30,
+    max_stage_duration_seconds=300.0,
+    max_total_duration_seconds=900.0,
+)

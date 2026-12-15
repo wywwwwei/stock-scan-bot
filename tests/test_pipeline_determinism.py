@@ -3,9 +3,15 @@ import random
 import unittest
 from unittest.mock import patch
 
-from scanner.ai_advisor import build_system_prompt, format_context_for_ai, generate_ai_advice
+from scanner.ai_advisor import (
+    AIAdvisorResult,
+    _markdown_to_html,
+    build_system_prompt,
+    format_context_for_ai,
+    generate_ai_advice,
+)
 from scanner.formatter import format_report_html, format_report_text
-from scanner.market_regime import MarketRegimeResult
+from scanner.market_regime import IndexSnapshot, MarketRegimeResult, format_conflict_reason_cn
 from scanner.models.decision import Evidence, StrategyDecision
 from scanner.models.profile import STANDARD_EQUITY_PROFILE
 from scanner.models.run_manifest import RequestBudget
@@ -168,6 +174,88 @@ class TestPipelineDeterminismAndInvariants(unittest.TestCase):
         ctx1 = format_context_for_ai(rep.standard_candidates)
         ctx2 = format_context_for_ai(rep.standard_candidates)
         self.assertEqual(ctx1, ctx2)
+
+    def test_html_email_rendering_tables_and_human_readable_labels(self):
+        """AI Markdown 表格必须转为标准 HTML <table>，且邮件正文不泄露 raw snake_case 内部标识。"""
+        md = (
+            "### 3. ⭐【确定性排名 Top 候选结构解读】\n\n"
+            "| 排名 | 标的 | 评分 | 参考入场 | 止损依据 |\n"
+            "|---|---|---|---|---|\n"
+            "| 1 | **WRLD** | 48.5 | $127.81 | 低点 - 0.5*ATR14 与 0.5*ATR14 缓冲 |\n"
+            "| 2 | **STRA** | 45.5 | $51.50 | 双底低点 |\n\n"
+            "> 提示：严格遵守止损纪律。\n\n"
+            "---\n"
+            "1. 控制仓位\n"
+            "2. 严守风控\n"
+        )
+        rendered = _markdown_to_html(md)
+        self.assertIn("<table", rendered)
+        self.assertIn("<thead>", rendered)
+        self.assertIn("<tbody>", rendered)
+        self.assertIn("<th", rendered)
+        self.assertIn("<td", rendered)
+        self.assertIn("WRLD", rendered)
+        self.assertIn("0.5*ATR14", rendered)
+        self.assertNotIn("<p style=\"margin:4px 0 6px 0;line-height:1.6;color:#374151;\">| 1", rendered)
+        self.assertNotIn("<p><h4", rendered)
+        self.assertIn("<blockquote", rendered)
+        self.assertIn("<hr", rendered)
+        self.assertIn("<ol", rendered)
+
+        # 验证冲突原因中文翻译与报告 HTML 不暴露 auto_adjusted / QQQ=pullback_accumulation
+        cn_conflict = format_conflict_reason_cn(
+            "QQQ_SPY_DIVERGENCE:QQQ=pullback_accumulation,SPY=bear_defensive"
+        )
+        self.assertIn("逆风蓄力期", cn_conflict)
+        self.assertIn("弱势防守期", cn_conflict)
+        self.assertNotIn("pullback_accumulation", cn_conflict)
+
+        as_of = date(2026, 12, 14)
+        obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        cgb_snap = IndexSnapshot(
+            symbol="511090.SS",
+            close=123.90,
+            change_1d_pct=-0.03,
+            change_5d_pct=1.72,
+            ma20=121.80,
+            ma50=120.50,
+            dist_ma20_pct=1.74,
+            dist_ma50_pct=2.82,
+            rsi14=69.9,
+            is_above_ma20=True,
+            is_above_ma50=True,
+        )
+        regime = MarketRegimeResult(
+            regime_id="bull_attack",
+            regime_name="顺风多头进攻期",
+            regime_badge="🚀 多头进攻",
+            temperature="75°C",
+            bias_color="#10b981",
+            tactical_guidance="Bullish",
+            confidence=0.80,
+            conflict_reasons=("QQQ_SPY_DIVERGENCE:QQQ=pullback_accumulation,SPY=bear_defensive",),
+            cgb_30y=cgb_snap,
+            as_of_session=as_of,
+        )
+        ds = FixtureDataSource({"SQZ1": make_squeeze_fixture(as_of, n_days=65)})
+        orch = ScanOrchestrator(
+            datasource=ds,
+            standard_strategies=[VolatilityExpansionStrategy()],
+            skip_market_regime=True,
+        )
+        rep = orch.run(
+            target_stocks=["SQZ1"],
+            observed_at=obs,
+            mode="eod",
+            market_regime_override=regime,
+        )
+        html_out = format_report_html(rep, ai_advice=AIAdvisorResult(content=md))
+        self.assertNotIn("auto_adjusted", html_out)
+        self.assertNotIn("QQQ=pullback_accumulation", html_out)
+        self.assertNotIn("QQQ_SPY_DIVERGENCE", html_out)
+        self.assertIn("前复权", html_out)
+        self.assertIn("¥123.90", html_out)
+        self.assertIn("<table", html_out)
 
 
 if __name__ == "__main__":

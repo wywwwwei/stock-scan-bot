@@ -25,6 +25,77 @@ STRATEGY_SHORT_NAMES = {
     "penny_base_ignition": "仙股起爆(实验)",
 }
 
+ADJUSTMENT_MODE_LABELS = {
+    "auto_adjusted": "前复权",
+    "raw": "未复权",
+}
+
+SETUP_TYPE_LABELS = {
+    "rsi_div": "RSI 底背离",
+    "macd_div": "MACD 底背离",
+    "rsi_div+macd_div": "RSI + MACD 双底背离",
+    "ma20_pullback": "MA20 缩量回踩",
+    "pocket_pivot": "机构口袋支点",
+    "stage2_breakout": "Stage 2 放量突破",
+    "ma50_pullback": "MA50 缩量回踩",
+    "ttm_squeeze": "TTM 挤压释放",
+    "52w_high": "52周新高突破",
+    "ath_breakout": "历史新高突破",
+    "penny_base_ignition": "低位放量起爆",
+}
+
+EVIDENCE_LABELS = {
+    "rsi_divergence": "RSI 背离幅度",
+    "macd_divergence": "MACD 背离幅度",
+    "dist_ma20_pct": "距 MA20",
+    "atr14": "ATR14",
+    "abs_ma20_dist": "距 MA20 偏离",
+    "vol_ratio_20": "20日量比",
+    "vol_ratio_50": "50日量比",
+    "pocket_ratio": "口袋支点量比",
+    "squeeze_bars": "挤压天数",
+    "squeeze_momentum": "挤压动量",
+    "rel_strength_score": "相对强度",
+    "rev_growth": "营收增速",
+    "eps_growth": "EPS 增速",
+    "roe": "ROE",
+    "op_margin": "营业利润率",
+    "breakout_pct": "突破幅度",
+}
+
+
+def _format_stop_basis_cn(stop_basis: str) -> str:
+    if not stop_basis:
+        return ""
+    s = stop_basis
+    s = s.replace("Divergence V2/L2 low", "双底低点")
+    s = s.replace("Breakout pivot / low", "突破颈线/低点")
+    s = s.replace("Pullback low", "回踩低点")
+    s = s.replace("Squeeze midline / low", "挤压中轴/低点")
+    s = s.replace("MA50 support", "MA50 支撑")
+    s = s.replace("0.5*ATR14", "0.5×ATR14")
+    s = s.replace("1.0*ATR14", "1.0×ATR14")
+    return s
+
+
+def _format_evidence_html(cand: CandidateScore, limit: int = 4) -> str:
+    items: List[str] = []
+    for ev in cand.evidence[:limit]:
+        label = EVIDENCE_LABELS.get(ev.name, ev.name)
+        if ev.name == "dist_ma20_pct" and ev.detail:
+            items.append(f"<b>{html_lib.escape(label)}：</b>{html_lib.escape(ev.detail)}")
+        elif ev.name == "atr14":
+            items.append(f"<b>{html_lib.escape(label)}：</b>{html_lib.escape(str(ev.value))}")
+        elif ev.detail:
+            detail_clean = ev.detail.replace(" -> ", " → ")
+            items.append(
+                f"<b>{html_lib.escape(label)}：</b>{html_lib.escape(str(ev.value))}"
+                f" <span style='color:#64748b;'>（{html_lib.escape(detail_clean)}）</span>"
+            )
+        else:
+            items.append(f"<b>{html_lib.escape(label)}：</b>{html_lib.escape(str(ev.value))}")
+    return "<br>".join(items)
+
 
 def _validate_candidate_for_output(cand: CandidateScore, expected_profile: str) -> None:
     """
@@ -152,21 +223,25 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
         else ""
     )
 
+    adj_label = ADJUSTMENT_MODE_LABELS.get(
+        report.manifest.adjustment_mode, report.manifest.adjustment_mode
+    )
+
     return f"""
 <div id="top" style="background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%); border: 1px solid #cbd5e1; border-left: 6px solid #2563eb; border-radius: 8px; padding: 14px 18px; margin-bottom: 22px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px;">
-    <span style="font-size: 15px; font-weight: 800; color: #1e3a8a;">⚡ 晨读 30 秒操盘速览 (Executive Summary)</span>
-    <span style="font-size: 11.5px; color: #64748b;">Session: {report.manifest.as_of_session} | Adj: {report.manifest.adjustment_mode}</span>
+    <span style="font-size: 15px; font-weight: 800; color: #1e3a8a;">⚡ 晨读 30 秒操盘速览</span>
+    <span style="font-size: 11.5px; color: #64748b;">交易日：{report.manifest.as_of_session} | 口径：{adj_label}</span>
   </div>
   <div style="margin-bottom: 8px; font-size: 13px; color: #334155;">
     🧭 <b>大势定调：</b><span style="color: {bias_color}; font-weight: 700;">{regime_name}</span>
-    (置信度 {confidence:.0%}) &nbsp;|&nbsp;
+    （置信度 {confidence:.0%}） &nbsp;|&nbsp;
     <b>温度：</b>{temp} &nbsp;|&nbsp;
     <b>门禁：</b><span style="color: #047857; font-weight: 600;">{gate_note}</span>
   </div>
   {narrative_line}
   <div style="margin-top: 10px;">
-    <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">🎯 Standard Equity 确定性排名 Top 焦点池（真实结构失效位）：</div>
+    <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">🎯 今日核心确定性排名 Top 焦点池（真实结构失效位）：</div>
     {picks_content}
   </div>
   <div style="margin-top: 10px; padding: 6px 10px; background-color: #fef2f2; border: 1px solid #fee2e2; border-radius: 4px; font-size: 11.5px; color: #991b1b;">
@@ -185,17 +260,17 @@ def _format_candidates_table_html(
         return ""
 
     headers = [
-        "Symbol",
-        "Score",
-        "Primary Setup",
-        "Entry Ref",
-        "Invalidation / Initial Stop",
-        "Risk / Target",
-        "History",
-        "Evidence & Reasons",
+        "标的",
+        "评分",
+        "命中策略 / 形态",
+        "参考入场",
+        "失效位 / 初始止损",
+        "风险 / 目标",
+        "历史完整度",
+        "关键依据",
     ]
     th_cells = [
-        f"<th style='background:#f1f5f9;color:#334155;padding:8px 10px;font-size:12px;border:1px solid #cbd5e1;text-align:left;'>{h}</th>"
+        f"<th style='background:#f1f5f9;color:#334155;padding:8px 10px;font-size:12px;border:1px solid #cbd5e1;text-align:left;white-space:nowrap;'>{h}</th>"
         for h in headers
     ]
 
@@ -204,28 +279,40 @@ def _format_candidates_table_html(
         _validate_candidate_for_output(cand, expected_profile)
         bg = "#f8fafc" if idx % 2 == 1 else "#ffffff"
         target_str = f"${cand.target_price:.2f}" if cand.target_price is not None else "--"
-        ev_str = html_lib.escape(_format_evidence_summary(cand))
-        stop_basis = html_lib.escape(cand.stop_basis)
-        reasons_str = html_lib.escape(", ".join(cand.reasons))
+        strat_label = STRATEGY_SHORT_NAMES.get(cand.primary_strategy_id, cand.primary_strategy_id)
+        setup_label = SETUP_TYPE_LABELS.get(cand.primary_setup_type, cand.primary_setup_type)
+        hist_label = "完整" if cand.history_quality == "full" else "部分(次新)"
+        stop_basis_cn = html_lib.escape(_format_stop_basis_cn(cand.stop_basis))
+        ev_html = _format_evidence_html(cand)
+
+        resonance_html = ""
+        if len(cand.matched_strategy_ids) >= 2:
+            matched_labels = [STRATEGY_SHORT_NAMES.get(s, s) for s in cand.matched_strategy_ids]
+            resonance_html = (
+                f"<div style='margin-top:4px;'><span style='background-color:#fee2e2;color:#dc2626;"
+                f"border:1px solid #fca5a5;font-size:10.5px;font-weight:700;padding:1px 5px;border-radius:4px;'>"
+                f"🔥 共振：{' + '.join(html_lib.escape(x) for x in matched_labels)}</span></div>"
+            )
 
         rows_html.append(
             f"<tr style='background-color:{bg};'>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:700;color:{accent_color};'>{html_lib.escape(cand.symbol)}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:700;color:#b45309;'>{cand.total_score:.1f}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;'>{html_lib.escape(STRATEGY_SHORT_NAMES.get(cand.primary_strategy_id, cand.primary_strategy_id))} ({html_lib.escape(cand.primary_setup_type)})</td>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:600;'>${cand.entry_reference:.2f}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:12px;'>失效: <b>${cand.invalidation_level:.2f}</b><br>止损: <b style='color:#dc2626;'>${cand.initial_stop:.2f}</b><br><span style='color:#64748b;font-size:11px;'>{stop_basis}</span></td>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:12px;'>R: ${cand.risk_per_share:.2f}<br>目标: {target_str}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:12px;'>{cand.history_quality}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:11.5px;color:#334155;'>{ev_str}<br><span style='color:#64748b;'>{reasons_str}</span></td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:700;color:{accent_color};white-space:nowrap;'>{html_lib.escape(cand.symbol)}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:700;color:#b45309;white-space:nowrap;'>{cand.total_score:.1f}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;white-space:nowrap;'><b>{html_lib.escape(strat_label)}</b><br><span style='color:#64748b;font-size:11.5px;'>{html_lib.escape(setup_label)}</span>{resonance_html}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:600;white-space:nowrap;'>${cand.entry_reference:.2f}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:12px;'>失效: <b>${cand.invalidation_level:.2f}</b><br>止损: <b style='color:#dc2626;'>${cand.initial_stop:.2f}</b><br><span style='color:#64748b;font-size:11px;'>{stop_basis_cn}</span></td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:12px;white-space:nowrap;'>风险: ${cand.risk_per_share:.2f}<br>目标: {target_str}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:12px;white-space:nowrap;'>{hist_label}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:11.5px;color:#334155;line-height:1.5;'>{ev_html}</td>"
             f"</tr>"
         )
 
     return (
-        "<table style='border-collapse:collapse;width:100%;margin:8px 0 14px 0;"
+        "<div style='overflow-x:auto;margin:8px 0 14px 0;'>"
+        "<table style='border-collapse:collapse;width:100%;"
         "font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12.5px;'>"
         f"<thead><tr>{''.join(th_cells)}</tr></thead>"
-        f"<tbody>{''.join(rows_html)}</tbody></table>"
+        f"<tbody>{''.join(rows_html)}</tbody></table></div>"
     )
 
 
@@ -307,8 +394,7 @@ def format_report_html(
         "<style>"
         "table { border-collapse: collapse; width: 100%; }"
         "</style>",
-        f"<h2>美股盘后候选扫描与风控内参 - {report.manifest.as_of_session} "
-        f"(adj={report.manifest.adjustment_mode})</h2>",
+        f"<h2>美股盘后候选扫描与风控内参 - {report.manifest.as_of_session}</h2>",
     ]
 
     partial_banner = _format_partial_banner_html(report)
@@ -325,10 +411,10 @@ def format_report_html(
         if adv_html and adv_html.strip():
             parts.append(adv_html)
 
-    # Standard Equity 主候选表（按策略族与综合排名清晰分区）
+    # 正常股主候选表（按策略族与综合排名清晰分区）
     parts.append(
         "<h3 style='color:#0f172a;margin-top:20px;border-bottom:2px solid #2563eb;padding-bottom:6px;'>"
-        "📈 Standard Equity 确定性排序候选池 (Top N)</h3>"
+        "📈 正常股确定性排序候选池（Top N）</h3>"
     )
     if not report.standard_candidates:
         if report.is_partial:

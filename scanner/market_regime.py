@@ -1,12 +1,64 @@
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Dict, Optional, Tuple
+import re
+from typing import Dict, Iterable, Optional, Tuple
 import numpy as np
 import pandas as pd
 
 from scanner.indicators import compute_wilder_rsi
 from scanner.models.market_context import MarketContext, RegimeId
 from scanner.session_calendar import trim_to_completed_session
+
+
+REGIME_LABELS_CN: Dict[str, str] = {
+    "bull_attack": "多头进攻期",
+    "overbought_caution": "过热警戒期",
+    "pullback_accumulation": "逆风蓄力期",
+    "bear_defensive": "弱势防守期",
+    "unknown": "待观察",
+}
+
+
+def format_conflict_reason_cn(reason: str) -> str:
+    """将内部英文分歧/宽度标识转换为面向读者的自然中文说明。"""
+    if not reason:
+        return ""
+    if reason.startswith("QQQ_SPY_DIVERGENCE:"):
+        m_qqq = re.search(r"QQQ=([a-z_]+)", reason)
+        m_spy = re.search(r"SPY=([a-z_]+)", reason)
+        if m_qqq and m_spy:
+            q_cn = REGIME_LABELS_CN.get(m_qqq.group(1), m_qqq.group(1))
+            s_cn = REGIME_LABELS_CN.get(m_spy.group(1), m_spy.group(1))
+            return f"QQQ（{q_cn}）与 SPY（{s_cn}）走势分化"
+        return "QQQ 与 SPY 走势分化"
+    if reason.startswith("INDEX_BREADTH_DIVERGENCE:"):
+        m_pct = re.search(r"breadth_above_ma50=([0-9.]+%)", reason)
+        if m_pct:
+            return f"指数与市场宽度背离（仅 {m_pct.group(1)} 标的站上 MA50）"
+        return "指数与市场宽度背离"
+    if reason.startswith("WEAK_MARKET_BREADTH:"):
+        m_pct = re.search(r"breadth_above_ma50=([0-9.]+%)", reason)
+        if m_pct:
+            return f"市场宽度偏弱（仅 {m_pct.group(1)} 标的站上 MA50）"
+        return "市场宽度偏弱"
+    mapping = {
+        "MISSING_QQQ_FALLBACK_TO_SPY": "缺少 QQQ 数据，回退至 SPY 评估",
+        "MISSING_SPY_FALLBACK_TO_QQQ": "缺少 SPY 数据，回退至 QQQ 评估",
+        "MISSING_BOTH_QQQ_AND_SPY": "缺少 QQQ 与 SPY 行情数据",
+    }
+    return mapping.get(reason, reason)
+
+
+def format_conflict_reasons_cn(reasons: Iterable[str]) -> str:
+    parts = [format_conflict_reason_cn(r) for r in reasons if r]
+    return "；".join(parts)
+
+
+def _currency_symbol(snap: "IndexSnapshot") -> str:
+    sym = (snap.symbol or "").upper()
+    if sym.endswith(".SS") or sym.endswith(".SZ"):
+        return "¥"
+    return "$"
 
 
 @dataclass
@@ -115,7 +167,7 @@ class MarketRegimeResult:
             f"情绪温度: {self.temperature} | 置信度: {self.confidence:.0%}",
         ]
         if self.conflict_reasons:
-            lines.append(f"指数分歧提示: {', '.join(self.conflict_reasons)}")
+            lines.append(f"指数分歧提示: {format_conflict_reasons_cn(self.conflict_reasons)}")
         if self.breadth_above_ma50_pct is not None:
             lines.append(f"市场宽度: 站上 MA50 占比 {self.breadth_above_ma50_pct:.1f}%")
         if self.qqq:
@@ -154,18 +206,18 @@ class MarketRegimeResult:
         if self.cgb_30y or self.cgb_10y or self.cgb_short:
             cgbs = []
             if self.cgb_30y:
-                cgbs.append(f"30年国债ETF ${self.cgb_30y.close:.2f} ({self.cgb_30y.change_1d_pct:+.2f}%)")
+                cgbs.append(f"30年国债ETF ¥{self.cgb_30y.close:.2f} ({self.cgb_30y.change_1d_pct:+.2f}%)")
             if self.cgb_10y:
-                cgbs.append(f"10年国债ETF ${self.cgb_10y.close:.2f} ({self.cgb_10y.change_1d_pct:+.2f}%)")
+                cgbs.append(f"10年国债ETF ¥{self.cgb_10y.close:.2f} ({self.cgb_10y.change_1d_pct:+.2f}%)")
             if self.cgb_short:
-                cgbs.append(f"短融ETF ${self.cgb_short.close:.2f} ({self.cgb_short.change_1d_pct:+.2f}%)")
+                cgbs.append(f"短融ETF ¥{self.cgb_short.close:.2f} ({self.cgb_short.change_1d_pct:+.2f}%)")
             macro_lines.append(f"🇨🇳 中国利率债ETF: {' | '.join(cgbs)}")
         if self.credit_chengtou or self.credit_corp:
             credits = []
             if self.credit_chengtou:
-                credits.append(f"城投债ETF ${self.credit_chengtou.close:.2f} ({self.credit_chengtou.change_1d_pct:+.2f}%)")
+                credits.append(f"城投债ETF ¥{self.credit_chengtou.close:.2f} ({self.credit_chengtou.change_1d_pct:+.2f}%)")
             if self.credit_corp:
-                credits.append(f"公司债ETF ${self.credit_corp.close:.2f} ({self.credit_corp.change_1d_pct:+.2f}%)")
+                credits.append(f"公司债ETF ¥{self.credit_corp.close:.2f} ({self.credit_corp.change_1d_pct:+.2f}%)")
             macro_lines.append(f"🏢 中国信用债ETF: {' | '.join(credits)}")
 
         if macro_lines:
@@ -196,7 +248,8 @@ class MarketRegimeResult:
             if not snap:
                 return "--"
             c = "#16a34a" if snap.change_1d_pct >= 0 else "#dc2626"
-            price_str = f"${snap.close:,.2f}" if snap.close >= 1000 else f"${snap.close:.2f}"
+            cur = _currency_symbol(snap)
+            price_str = f"{cur}{snap.close:,.2f}" if snap.close >= 1000 else f"{cur}{snap.close:.2f}"
             return f"<b>{price_str}</b> (<span style='color:{c}'><b>{snap.change_1d_pct:+.2f}%</b></span>)"
 
         macro_items = []
@@ -230,22 +283,28 @@ class MarketRegimeResult:
 
         conflict_html = ""
         if self.conflict_reasons:
+            conflict_cn = format_conflict_reasons_cn(self.conflict_reasons)
             conflict_html = (
                 f"<div style='margin-top:4px;font-size:12px;color:#b45309;'>"
-                f"⚠️ <b>指数分歧 / 宽度提示：</b>{', '.join(self.conflict_reasons)}（置信度 {self.confidence:.0%}）</div>"
+                f"⚠️ <b>指数分歧 / 宽度提示：</b>{conflict_cn}（置信度 {self.confidence:.0%}）</div>"
             )
+        breadth_html = (
+            f" &nbsp;|&nbsp; <b>市场宽度（站上 MA50）：</b>{self.breadth_above_ma50_pct:.1f}%"
+            if self.breadth_above_ma50_pct is not None
+            else ""
+        )
 
         return f"""
 <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 6px solid {self.bias_color}; border-radius: 8px; padding: 14px 18px; margin-bottom: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
   <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-    <span style="font-size: 16px; font-weight: 700; color: #1e293b;">🌍 大盘宏观感知 (Market Regime) 与大类资产联动</span>
+    <span style="font-size: 16px; font-weight: 700; color: #1e293b;">🌍 大盘宏观感知与大类资产联动</span>
     <span style="background-color: {self.bias_color}; color: white; padding: 3px 10px; border-radius: 12px; font-size: 13px; font-weight: 600;">{self.regime_badge}</span>
   </div>
   <div style="font-size: 14px; color: #334155; line-height: 1.6;">
     <div style="margin-bottom: 4px;">
       <b>市场环境评级：</b><span style="color: {self.bias_color}; font-weight: 700;">{self.regime_name}</span> &nbsp;|&nbsp;
       <b>市场情绪温度：</b>{self.temperature} &nbsp;|&nbsp;
-      <b>置信度：</b>{self.confidence:.0%}
+      <b>置信度：</b>{self.confidence:.0%}{breadth_html}
     </div>
     <div style="margin-bottom: 4px; font-size: 13px; color: #475569;">
       <b>QQQ (纳指 100):</b> {_fmt_idx(self.qqq)}<br>

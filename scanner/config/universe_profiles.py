@@ -17,6 +17,7 @@ class UniverseProfileConfig:
     stage_c_history_days: int
     max_per_family: int = 5
     max_candidates_top_n: int = 15
+    advisory_mode: bool = False
 
 
 STANDARD_EQUITY_CONFIG = UniverseProfileConfig(

@@ -209,7 +209,12 @@ class QualityGrowthTrendStrategy(BaseStrategy):
 
         raw_stop = invalidation - 0.5 * atr
         hard_floor = entry * 0.93
-        initial_stop = round(max(hard_floor, min(raw_stop, entry * 0.985)), 2)
+        if invalidation < hard_floor:
+            invalidation = hard_floor
+            stop_basis = f"Hard -7% stop (${hard_floor:.2f})"
+            initial_stop = round(hard_floor, 2)
+        else:
+            initial_stop = round(min(invalidation, max(hard_floor, min(raw_stop, entry * 0.985))), 2)
         risk_per_share = round(max(0.01, entry - initial_stop), 2)
         target_price = round(entry + 3.0 * risk_per_share, 2)
 

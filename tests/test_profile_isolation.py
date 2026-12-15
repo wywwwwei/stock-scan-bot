@@ -208,6 +208,63 @@ class TestProfileIsolation(unittest.TestCase):
         html = format_report_html(rep2)
         self.assertIn("Microcap Experimental Appendix", html)
 
+    def test_microcap_advisory_observation_mode_and_strategy_status_overview(self):
+        """观察模式开启仙股观察区时，无风控桩也可独立输出带警示的技术观察候选，且邮件含今日策略状态一览。"""
+        as_of = date(2026, 12, 14)
+        obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        data = {
+            "STD1": make_breakout_fixture(as_of, n_days=260, base_price=60.0),
+            "PNNY": make_microcap_ignition_fixture(as_of, n_days=70),
+        }
+        bear_regime = MarketRegimeResult(
+            regime_id="bear_defensive",
+            regime_name="弱势破位防守期",
+            regime_badge="❄️ 弱势防守",
+            temperature="25°C",
+            bias_color="#ef4444",
+            tactical_guidance="Defensive",
+            confidence=0.80,
+            as_of_session=as_of,
+        )
+        ds = FixtureDataSource(data)
+        orch = ScanOrchestrator(
+            datasource=ds,
+            standard_strategies=[MomentumBreakoutStrategy()],
+            microcap_strategies=[PennyBaseIgnitionStrategy(require_risk_snapshot=False)],
+            standard_profile_config=STANDARD_EQUITY_CONFIG,
+            microcap_profile_config=replace(
+                MICROCAP_EXPERIMENTAL_CONFIG,
+                enabled=True,
+                advisory_mode=True,
+            ),
+            skip_market_regime=True,
+        )
+        rep = orch.run(
+            target_stocks=["STD1", "PNNY"],
+            observed_at=obs,
+            mode="eod",
+            market_regime_override=bear_regime,
+        )
+
+        # 正常股突破策略在 bear_defensive 被拦截；仙股观察区独立命中 PNNY 且不污染正常股
+        self.assertEqual(rep.standard_candidates, ())
+        self.assertEqual([c.symbol for c in rep.microcap_candidates], ["PNNY"])
+        self.assertFalse(rep.is_partial)
+        self.assertLessEqual(
+            rep.microcap_candidates[0].initial_stop,
+            rep.microcap_candidates[0].invalidation_level,
+        )
+        self.assertTrue(
+            any(e.name == "risk_data_status" for e in rep.microcap_candidates[0].evidence)
+        )
+
+        html = format_report_html(rep)
+        self.assertIn("今日策略运行状态一览", html)
+        self.assertIn("大盘防守门禁关闭", html)
+        self.assertIn("仙股观察区", html)
+        self.assertIn("Microcap Experimental Appendix", html)
+        self.assertIn("请务必人工核查盘口与公告", html)
+
 
 if __name__ == "__main__":
     unittest.main()

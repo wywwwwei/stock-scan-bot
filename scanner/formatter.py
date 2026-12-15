@@ -7,6 +7,7 @@ from scanner.models.profile import (
 )
 from scanner.orchestrator import ScanRunReport
 from scanner.ranking import CandidateScore
+from scanner.risk.risk_gate import StandardRiskGate
 from scanner.strategy_guide import (
     format_all_playbooks_appendix_html,
     format_playbook_compact_badge_html,
@@ -42,6 +43,25 @@ SETUP_TYPE_LABELS = {
     "52w_high": "52周新高突破",
     "ath_breakout": "历史新高突破",
     "penny_base_ignition": "低位放量起爆",
+    "microcap_base_ignition": "微盘窄箱放量起爆",
+}
+
+STRATEGY_FAMILIES = {
+    "quality_growth_trend": "quality_growth",
+    "momentum_breakout": "momentum_breakout",
+    "trend_continuation": "trend_continuation",
+    "volatility_expansion": "volatility_expansion",
+    "mean_reversion_exhaustion": "mean_reversion",
+    "penny_base_ignition": "microcap_ignition",
+}
+
+STRATEGY_BRIEF_PURPOSE = {
+    "quality_growth_trend": "基本面高成长 + Stage 2 趋势复利（原 CAN SLIM 价值成长）",
+    "momentum_breakout": "主升趋势 52 周/历史新高放量突破",
+    "trend_continuation": "上升趋势 MA20 缩量回踩 / 机构口袋支点",
+    "volatility_expansion": "TTM 波动率挤压后的正向动量释放",
+    "mean_reversion_exhaustion": "高流动性超跌 + RSI / MACD 双底背离（全天候放行）",
+    "penny_base_ignition": "微盘 $0.20~$5.00 低位窄箱放量起爆（独立观察区）",
 }
 
 EVIDENCE_LABELS = {
@@ -51,9 +71,12 @@ EVIDENCE_LABELS = {
     "atr14": "ATR14",
     "abs_ma20_dist": "距 MA20 偏离",
     "vol_ratio_20": "20日量比",
+    "vol_ratio_20d": "20日量比",
     "vol_ratio_50": "50日量比",
+    "vol_ratio_50d": "50日量比",
     "pocket_ratio": "口袋支点量比",
     "squeeze_bars": "挤压天数",
+    "squeeze_days_10d": "近10日挤压天数",
     "squeeze_momentum": "挤压动量",
     "rel_strength_score": "相对强度",
     "rev_growth": "营收增速",
@@ -61,6 +84,10 @@ EVIDENCE_LABELS = {
     "roe": "ROE",
     "op_margin": "营业利润率",
     "breakout_pct": "突破幅度",
+    "change_pct": "当日涨幅",
+    "base_amplitude": "箱体振幅",
+    "bid_ask_spread_pct": "买卖价差%",
+    "risk_data_status": "风控核查",
 }
 
 
@@ -70,9 +97,15 @@ def _format_stop_basis_cn(stop_basis: str) -> str:
     s = stop_basis
     s = s.replace("Divergence V2/L2 low", "双底低点")
     s = s.replace("Breakout pivot / low", "突破颈线/低点")
+    s = s.replace("Breakout pivot", "突破颈线")
     s = s.replace("Pullback low", "回踩低点")
     s = s.replace("Squeeze midline / low", "挤压中轴/低点")
+    s = s.replace("BB Midline", "布林中轨")
     s = s.replace("MA50 support", "MA50 支撑")
+    s = s.replace("Ignition candle open", "起爆阳线开盘价")
+    s = s.replace("/ midpoint", "/ 实体中轴")
+    s = s.replace("/ -12% risk cap", "/ -12% 风控上限")
+    s = s.replace("Hard -7% stop", "-7% 机械止损")
     s = s.replace("0.5*ATR14", "0.5×ATR14")
     s = s.replace("1.0*ATR14", "1.0×ATR14")
     return s
@@ -82,8 +115,13 @@ def _format_evidence_html(cand: CandidateScore, limit: int = 4) -> str:
     items: List[str] = []
     for ev in cand.evidence[:limit]:
         label = EVIDENCE_LABELS.get(ev.name, ev.name)
-        if ev.name == "dist_ma20_pct" and ev.detail:
+        if ev.name in ("dist_ma20_pct", "change_pct", "base_amplitude") and ev.detail:
             items.append(f"<b>{html_lib.escape(label)}：</b>{html_lib.escape(ev.detail)}")
+        elif ev.name == "risk_data_status" and ev.detail:
+            items.append(
+                f"<b>{html_lib.escape(label)}：</b>"
+                f"<span style='color:#b45309;font-weight:600;'>{html_lib.escape(ev.detail)}</span>"
+            )
         elif ev.name == "atr14":
             items.append(f"<b>{html_lib.escape(label)}：</b>{html_lib.escape(str(ev.value))}")
         elif ev.detail:
@@ -95,6 +133,108 @@ def _format_evidence_html(cand: CandidateScore, limit: int = 4) -> str:
         else:
             items.append(f"<b>{html_lib.escape(label)}：</b>{html_lib.escape(str(ev.value))}")
     return "<br>".join(items)
+
+
+def _format_strategy_status_overview_html(report: ScanRunReport) -> str:
+    """渲染今日各策略运行状态一览表，让读者一眼看清哪些策略放行、命中几只、哪些被大盘门禁关闭。"""
+    if not report.strategy_metadata:
+        return ""
+
+    allowed_families = StandardRiskGate().allowed_families(report.market_context)
+    hit_counts: Dict[str, int] = {}
+    for cand in report.standard_candidates:
+        for sid in cand.matched_strategy_ids:
+            hit_counts[sid] = hit_counts.get(sid, 0) + 1
+    mc_hit_counts: Dict[str, int] = {}
+    for cand in report.microcap_candidates:
+        for sid in cand.matched_strategy_ids:
+            mc_hit_counts[sid] = mc_hit_counts.get(sid, 0) + 1
+
+    rows: List[str] = []
+    std_keys = [k for k in report.strategy_metadata.keys() if k != "penny_base_ignition"]
+    for idx, sid in enumerate(std_keys):
+        bg = "#f8fafc" if idx % 2 == 1 else "#ffffff"
+        name = STRATEGY_SHORT_NAMES.get(sid, sid)
+        purpose = STRATEGY_BRIEF_PURPOSE.get(sid, report.strategy_metadata.get(sid, ""))
+        family = STRATEGY_FAMILIES.get(sid, "")
+        if family and family not in allowed_families:
+            status_badge = (
+                "<span style='background-color:#fef3c7;color:#92400e;border:1px solid #fcd34d;"
+                "font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;white-space:nowrap;'>"
+                "⛔ 大盘防守门禁关闭</span>"
+            )
+        else:
+            cnt = hit_counts.get(sid, 0)
+            if cnt > 0:
+                status_badge = (
+                    f"<span style='background-color:#dcfce7;color:#166534;border:1px solid #86efac;"
+                    f"font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;white-space:nowrap;'>"
+                    f"✅ 已运行 · 命中 {cnt} 只</span>"
+                )
+            else:
+                status_badge = (
+                    "<span style='background-color:#f1f5f9;color:#475569;border:1px solid #cbd5e1;"
+                    "font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;white-space:nowrap;'>"
+                    "⚪ 已运行 · 今日 0 命中</span>"
+                )
+        rows.append(
+            f"<tr style='background-color:{bg};'>"
+            f"<td style='padding:6px 10px;border:1px solid #e2e8f0;font-weight:700;color:#0f172a;white-space:nowrap;'>{html_lib.escape(name)}</td>"
+            f"<td style='padding:6px 10px;border:1px solid #e2e8f0;'>{status_badge}</td>"
+            f"<td style='padding:6px 10px;border:1px solid #e2e8f0;color:#475569;font-size:12px;'>{html_lib.escape(purpose)}</td>"
+            f"<td style='padding:6px 10px;border:1px solid #e2e8f0;white-space:nowrap;'>"
+            f"<a href='#appendix-{sid.lower()}' style='color:#2563eb;text-decoration:none;font-size:11.5px;'>[📖 手册↓]</a></td>"
+            f"</tr>"
+        )
+
+    # 仙股观察区状态行
+    mc_bg = "#fffbeb"
+    mc_purpose = STRATEGY_BRIEF_PURPOSE["penny_base_ignition"]
+    if report.microcap_result is None:
+        mc_badge = (
+            "<span style='background-color:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;"
+            "font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;white-space:nowrap;'>"
+            "⏸️ 未启用</span>"
+        )
+    else:
+        mc_cnt = len(report.microcap_candidates)
+        if mc_cnt > 0:
+            mc_badge = (
+                f"<span style='background-color:#fef3c7;color:#92400e;border:1px solid #f59e0b;"
+                f"font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;white-space:nowrap;'>"
+                f"🧪 观察区已开启 · 命中 {mc_cnt} 只</span>"
+            )
+        else:
+            mc_badge = (
+                "<span style='background-color:#fef3c7;color:#92400e;border:1px solid #fcd34d;"
+                "font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;white-space:nowrap;'>"
+                "🧪 观察区已开启 · 今日 0 命中</span>"
+            )
+    rows.append(
+        f"<tr style='background-color:{mc_bg};'>"
+        f"<td style='padding:6px 10px;border:1px solid #fde68a;font-weight:700;color:#92400e;white-space:nowrap;'>仙股观察区</td>"
+        f"<td style='padding:6px 10px;border:1px solid #fde68a;'>{mc_badge}</td>"
+        f"<td style='padding:6px 10px;border:1px solid #fde68a;color:#78350f;font-size:12px;'>{html_lib.escape(mc_purpose)}</td>"
+        f"<td style='padding:6px 10px;border:1px solid #fde68a;white-space:nowrap;'>"
+        f"<a href='#appendix-penny_base_ignition' style='color:#b45309;text-decoration:none;font-size:11.5px;'>[📖 手册↓]</a></td>"
+        f"</tr>"
+    )
+
+    return (
+        "<div style='margin:16px 0 18px 0;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'>"
+        "<div style='font-size:14px;font-weight:700;color:#0f172a;margin-bottom:6px;'>"
+        "📋 今日策略运行状态一览（5 大正常股策略族 + 仙股观察区）</div>"
+        "<div style='overflow-x:auto;'>"
+        "<table style='border-collapse:collapse;width:100%;font-size:12.5px;'>"
+        "<thead><tr>"
+        "<th style='background:#f1f5f9;color:#334155;padding:6px 10px;border:1px solid #cbd5e1;text-align:left;'>策略族</th>"
+        "<th style='background:#f1f5f9;color:#334155;padding:6px 10px;border:1px solid #cbd5e1;text-align:left;'>今日状态</th>"
+        "<th style='background:#f1f5f9;color:#334155;padding:6px 10px;border:1px solid #cbd5e1;text-align:left;'>核心逻辑定位</th>"
+        "<th style='background:#f1f5f9;color:#334155;padding:6px 10px;border:1px solid #cbd5e1;text-align:left;'>详情</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody>"
+        "</table></div></div>"
+    )
 
 
 def _validate_candidate_for_output(cand: CandidateScore, expected_profile: str) -> None:
@@ -411,6 +551,11 @@ def format_report_html(
         if adv_html and adv_html.strip():
             parts.append(adv_html)
 
+    # 今日策略运行状态一览（一眼看清哪些放行命中、哪些被大盘门禁关闭）
+    status_overview = _format_strategy_status_overview_html(report)
+    if status_overview:
+        parts.append(status_overview)
+
     # 正常股主候选表（按策略族与综合排名清晰分区）
     parts.append(
         "<h3 style='color:#0f172a;margin-top:20px;border-bottom:2px solid #2563eb;padding-bottom:6px;'>"
@@ -425,27 +570,28 @@ def format_report_html(
         else:
             parts.append(
                 "<p style='color:#64748b;font-style:italic;font-size:13px;'>"
-                "当前交易日无通过全部策略族与 Regime 门禁的 Standard Equity 候选标的。</p>"
+                "当前交易日无通过全部活跃策略与大盘风控门禁的正常股候选标的。</p>"
             )
     else:
         parts.append(_format_candidates_table_html(report.standard_candidates, STANDARD_EQUITY_PROFILE))
 
-    # 各启用标准策略的极简规则胶囊
-    std_keys = [
-        k for k in report.strategy_metadata.keys() if k != "penny_base_ignition"
-    ]
-    for sk in std_keys:
-        pb = get_strategy_playbook(sk, report.strategy_metadata.get(sk))
-        parts.append(format_playbook_compact_badge_html(pb, anchor_id=f"appendix-{sk.lower()}"))
-
-    # 独立 Microcap Experimental 附录（仅显式启用时呈现，与正常股严格隔离）
+    # 独立 Microcap Experimental 附录（仙股观察区，与正常股严格隔离）
     if report.microcap_result is not None:
+        if report.microcap_advisory_mode:
+            mc_desc = (
+                "本区为微盘仙股纯技术形态观察清单（$0.20~$5.00，成交额 ≥ $20 万），"
+                "<b>未接入实时买卖价差、增发稀释与停牌风控数据</b>，严禁与正常股混排或重仓操作，介入前请务必人工核查盘口与公告。"
+            )
+            mc_empty_msg = "本轮仙股观察区暂无满足低位窄箱放量起爆条件的标的。"
+        else:
+            mc_desc = "仅包含通过 Fail-Closed 风险审查的微盘实验标的，严禁与正常股混排或共用风控参数。"
+            mc_empty_msg = "本轮无通过 Fail-Closed 风险校验且满足实验条件的微盘标的。"
+
         parts.append(
             "<div style='margin-top:28px;padding:14px 16px;background-color:#fffbeb;"
             "border:1px solid #f59e0b;border-left:6px solid #d97706;border-radius:8px;'>"
-            "<h3 style='color:#92400e;margin:0 0 8px 0;'>⚠️ Microcap Experimental Appendix（独立隔离实验附录）</h3>"
-            "<p style='color:#78350f;font-size:12px;margin:0 0 10px 0;'>"
-            "仅包含通过 Fail-Closed 风险审查的微盘实验标的，严禁与正常股混排或共用风控参数。</p>"
+            "<h3 style='color:#92400e;margin:0 0 8px 0;'>⚠️ 仙股观察区（Microcap Experimental Appendix · 独立隔离）</h3>"
+            f"<p style='color:#78350f;font-size:12px;margin:0 0 10px 0;'>{mc_desc}</p>"
         )
         if report.microcap_candidates:
             parts.append(
@@ -457,8 +603,7 @@ def format_report_html(
             )
         else:
             parts.append(
-                "<p style='color:#92400e;font-style:italic;font-size:12.5px;margin:0;'>"
-                "本轮无通过 Fail-Closed 风险校验且满足实验条件的微盘标的。</p>"
+                f"<p style='color:#92400e;font-style:italic;font-size:12.5px;margin:0;'>{mc_empty_msg}</p>"
             )
         parts.append("</div>")
 

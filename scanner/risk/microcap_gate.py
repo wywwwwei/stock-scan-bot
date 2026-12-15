@@ -17,9 +17,11 @@ class MicrocapEligibilityGate:
         self,
         max_spread_pct: float = 3.0,
         min_free_float: float = 500_000.0,
+        advisory_mode: bool = False,
     ) -> None:
         self.max_spread_pct = max_spread_pct
         self.min_free_float = min_free_float
+        self.advisory_mode = advisory_mode
 
     def evaluate_symbol(
         self,
@@ -27,9 +29,11 @@ class MicrocapEligibilityGate:
         risk: MicrocapRiskSnapshot | None,
     ) -> Tuple[bool, Tuple[str, ...]]:
         if risk is None:
+            if self.advisory_mode:
+                return True, ()
             return False, ("FAIL_CLOSED:MISSING_RISK_SNAPSHOT",)
 
-        if not risk.data_complete:
+        if not risk.data_complete and not self.advisory_mode:
             return False, (
                 f"FAIL_CLOSED:MISSING_FIELDS:{','.join(risk.missing_fields)}",
             )

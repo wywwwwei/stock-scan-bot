@@ -29,12 +29,16 @@ STANDARD_STRATEGIES = [
 # 向后兼容别名
 EXECUTE_STRATEGIES = STANDARD_STRATEGIES
 
-# ===== 仙股实验分支（默认关闭，仅在显式开启且具备完整风险数据时运行）=====
+# ===== 仙股观察区（独立隔离附录，绝不混入正常股）=====
 ENABLE_MICROCAP_EXPERIMENTAL: bool = (
-    os.getenv("ENABLE_MICROCAP_EXPERIMENTAL", "false").lower() == "true"
+    os.getenv("ENABLE_MICROCAP_EXPERIMENTAL", "true").lower() == "true"
+)
+# 观察模式：在未接入专业盘口价差/稀释增发数据源时，允许输出纯技术形态观察清单（邮件中附显眼风控警示，供人工二次核查）
+MICROCAP_ADVISORY_MODE: bool = (
+    os.getenv("MICROCAP_ADVISORY_MODE", "true").lower() == "true"
 )
 MICROCAP_EXPERIMENTAL_STRATEGIES = [
-    PennyBaseIgnitionStrategy(),
+    PennyBaseIgnitionStrategy(require_risk_snapshot=not MICROCAP_ADVISORY_MODE),
 ]
 
 # ===== 股票 → 策略 映射（保留结构以备定制）=====

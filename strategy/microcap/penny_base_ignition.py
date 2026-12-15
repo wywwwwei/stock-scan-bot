@@ -28,6 +28,7 @@ class PennyBaseIgnitionStrategy(BaseStrategy):
         min_close_to_high_ratio: float = 0.65,
         min_dollar_volume: float = 200_000.0,
         max_spread_pct: float = 3.0,
+        require_risk_snapshot: bool = True,
     ) -> None:
         self.min_price = min_price
         self.max_price = max_price
@@ -38,6 +39,7 @@ class PennyBaseIgnitionStrategy(BaseStrategy):
         self.min_close_to_high_ratio = min_close_to_high_ratio
         self.min_dollar_volume = min_dollar_volume
         self.max_spread_pct = max_spread_pct
+        self.require_risk_snapshot = require_risk_snapshot
 
         self.manifest = StrategyManifest(
             strategy_id="penny_base_ignition",
@@ -76,16 +78,17 @@ class PennyBaseIgnitionStrategy(BaseStrategy):
             "full" if len(bars) >= self.manifest.preferred_history_days else "partial"
         )
 
-        # 强制 Fail Closed 风险数据门禁
+        # 风险数据门禁：严格模式 Fail Closed；观察模式若已提供风险数据仍拦截已知高危项
         risk = context.microcap_risk
-        if risk is None or not risk.data_complete:
+        risk_verified = bool(risk is not None and risk.data_complete)
+        if self.require_risk_snapshot and not risk_verified:
             missing = risk.missing_fields if risk is not None else ("ALL",)
             return self._reject(
                 context,
                 [f"MICROCAP_RISK_INCOMPLETE:{','.join(missing)}"],
                 history_quality=history_quality,
             )
-        if (
+        if risk is not None and (
             risk.is_halted
             or risk.has_recent_dilution
             or risk.has_recent_reverse_split
@@ -170,19 +173,36 @@ class PennyBaseIgnitionStrategy(BaseStrategy):
             2,
         )
 
-        # 真实起爆 K 线结构止损
+        # 真实起爆 K 线结构止损（确保 initial_stop <= invalidation）
         body_mid = (today_open + today_close) / 2.0
         invalidation = min(body_mid, max(today_open, box_high))
-        initial_stop = round(max(today_close * 0.90, min(today_open, invalidation)), 4)
+        hard_floor = today_close * 0.88
+        raw_stop = min(today_open, invalidation)
+        initial_stop = round(min(invalidation, max(hard_floor, raw_stop)), 4)
         risk_per_share = round(max(0.005, today_close - initial_stop), 4)
         target_price = round(today_close + 2.5 * risk_per_share, 4)
         stop_basis = f"Ignition candle open (${today_open:.3f}) / midpoint"
+
+        if risk_verified and risk is not None:
+            risk_ev = Evidence(
+                "bid_ask_spread_pct",
+                risk.bid_ask_spread_pct,
+                f"float={risk.free_float:,.0f}",
+            )
+            spread_disp = f"{risk.bid_ask_spread_pct:.2f}%"
+        else:
+            risk_ev = Evidence(
+                "risk_data_status",
+                "unverified",
+                "未接入价差/稀释/停牌风控数据，请人工核查",
+            )
+            spread_disp = "未核查"
 
         evidence = (
             Evidence("change_pct", round(change_pct * 100.0, 2), f"+{change_pct*100:.2f}%"),
             Evidence("vol_ratio_20d", round(vol_ratio, 2), f"{vol_ratio:.1f}x avg volume"),
             Evidence("base_amplitude", round(box_amplitude * 100.0, 2), f"{box_amplitude*100:.1f}%"),
-            Evidence("bid_ask_spread_pct", risk.bid_ask_spread_pct, f"float={risk.free_float:,.0f}"),
+            risk_ev,
         )
 
         return StrategyDecision(
@@ -212,7 +232,7 @@ class PennyBaseIgnitionStrategy(BaseStrategy):
                 "Close": f"${today_close:.3f}",
                 "Change %": f"+{change_pct * 100:.2f}%",
                 "Vol Ratio": f"{vol_ratio:.1f}x",
-                "Spread %": f"{risk.bid_ask_spread_pct:.2f}%",
+                "Spread %": spread_disp,
                 "Score": f"{total_score:.1f}",
             },
         )

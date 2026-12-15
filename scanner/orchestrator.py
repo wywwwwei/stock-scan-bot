@@ -60,6 +60,7 @@ class ScanRunReport:
     strategy_metadata: Dict[str, str]
     common_partial: bool = False
     common_errors: Tuple[DataError, ...] = field(default_factory=tuple)
+    microcap_advisory_mode: bool = False
 
     @property
     def standard_candidates(self) -> Tuple[CandidateScore, ...]:
@@ -309,6 +310,7 @@ class ScanOrchestrator:
                 timeout_sec=self.timeout_sec,
                 max_per_family=self.microcap_profile_config.max_per_family,
                 top_n=self.microcap_profile_config.max_candidates_top_n,
+                microcap_advisory_mode=self.microcap_profile_config.advisory_mode,
             )
             microcap_result = mc_pipeline.run(
                 classification.microcap_symbols,
@@ -329,4 +331,5 @@ class ScanOrchestrator:
             strategy_metadata=strategy_metadata,
             common_partial=stage_a_snapshot.partial,
             common_errors=stage_a_snapshot.errors,
+            microcap_advisory_mode=self.microcap_profile_config.advisory_mode,
         )

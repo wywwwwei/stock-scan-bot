@@ -203,7 +203,7 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
         if not has_bounce:
             return False, {}
 
-        if l2_low <= l1_low * 1.05 and l2_dif >= l1_dif:
+        if l2_low <= l1_low * 1.05 and l2_dif > l1_dif + 1e-3:
             return True, {
                 "l1_date": dates[l1_idx],
                 "l2_date": dates[l2_idx],
@@ -322,10 +322,19 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
 
         atr_val = float(atr14) if (atr14 is not None and not pd.isna(atr14) and float(atr14) > 0) else today_close * 0.025
         invalidation = min(structural_lows)
-        initial_stop = round(max(today_close * 0.88, invalidation - 0.5 * atr_val), 2)
+        hard_floor = today_close * 0.88
+        # 若结构失效位距离当前价已超过 12%，说明已大幅脱离底部或止损过宽，拒绝追高
+        if invalidation < hard_floor:
+            return self._reject(context, ["STOP_RISK_TOO_WIDE"], history_quality=history_quality)
+
+        raw_stop = invalidation - 0.5 * atr_val
+        initial_stop = round(min(invalidation, max(hard_floor, raw_stop)), 2)
         risk_per_share = round(max(0.01, today_close - initial_stop), 2)
         target_price = round(max(ma20_f, today_close + 2.0 * risk_per_share), 2)
-        stop_basis = f"Divergence V2/L2 low (${invalidation:.2f}) - 0.5*ATR14"
+        if raw_stop < hard_floor:
+            stop_basis = f"Divergence V2/L2 low (${invalidation:.2f}) / -12% risk cap"
+        else:
+            stop_basis = f"Divergence V2/L2 low (${invalidation:.2f}) - 0.5*ATR14"
 
         ev_list.append(Evidence("dist_ma20_pct", round(dist_ma20_pct, 2), f"{dist_ma20_pct:+.2f}%"))
         ev_list.append(Evidence("atr14", round(atr_val, 3), stop_basis))

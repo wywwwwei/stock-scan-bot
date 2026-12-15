@@ -191,7 +191,10 @@ class TrendContinuationStrategy(BaseStrategy):
                 "volume_dryup": round(dryup_score, 2),
             }
 
-        initial_stop = round(max(today_close * 0.90, invalidation - 0.5 * atr_val), 2)
+        hard_floor = today_close * 0.90
+        if invalidation < hard_floor:
+            return self._reject(context, ["STOP_RISK_TOO_WIDE"], history_quality=history_quality)
+        initial_stop = round(min(invalidation, max(hard_floor, invalidation - 0.5 * atr_val)), 2)
         risk_per_share = round(max(0.01, today_close - initial_stop), 2)
         target_price = round(today_close + 2.5 * risk_per_share, 2)
 

@@ -120,6 +120,25 @@ def _cheap_gate_needs_long_history(
     return False
 
 
+def _cheap_gate_microcap_stage_c(view: ReadOnlyBarView) -> bool:
+    """
+    Microcap Stage B (35d) 低成本预筛：
+    仅对当日收阳且涨幅 >= 4%、成交额 >= $200,000 的微盘异动候选补取 75d 历史，
+    将绝大多数死寂/下跌微盘挡在 Stage C 之外。
+    """
+    if view.empty or len(view) < 2:
+        return False
+    last = view.last_row()
+    prev = view.row(-2)
+    close = float(last.get(FieldKey.CLOSE.value, 0.0))
+    open_px = float(last.get(FieldKey.OPEN.value, 0.0))
+    prev_close = float(prev.get(FieldKey.CLOSE.value, 0.0))
+    dv = float(last.get(FieldKey.DOLLAR_VOLUME.value, 0.0))
+    if prev_close <= 0 or close <= open_px or dv < 200_000.0:
+        return False
+    return (close - prev_close) / prev_close >= 0.04
+
+
 class StagedProfilePipeline:
     """
     单个 Profile 的分阶段扫描流水线：
@@ -145,6 +164,7 @@ class StagedProfilePipeline:
         timeout_sec: float = 30.0,
         max_per_family: int = 5,
         top_n: int = 15,
+        microcap_advisory_mode: bool = False,
     ) -> None:
         self.profile_id: ProfileId = profile_id
         self.strategies = tuple(strategies)
@@ -157,6 +177,7 @@ class StagedProfilePipeline:
         self.max_workers = max(1, int(max_workers))
         self.batch_size = batch_size
         self.timeout_sec = timeout_sec
+        self.microcap_advisory_mode = microcap_advisory_mode
 
         from scanner.strategy_host import StrategyHost
 
@@ -164,7 +185,7 @@ class StagedProfilePipeline:
         self.planner = RequestPlanner()
         self.feature_registry = FeatureRegistry(profile_id)
         self.standard_risk_gate = StandardRiskGate()
-        self.microcap_gate = MicrocapEligibilityGate()
+        self.microcap_gate = MicrocapEligibilityGate(advisory_mode=microcap_advisory_mode)
         self.ranker = CandidateRanker(
             profile_id=profile_id,
             max_per_family=max_per_family,
@@ -200,68 +221,71 @@ class StagedProfilePipeline:
         partial = False
         partial_reasons: List[str] = []
 
-        # ===== Microcap 前置风控：必须先通过 Fail-Closed 风险数据门禁，才请求历史行情 =====
+        # ===== Microcap 前置风控：严格模式 Fail-Closed 拦截；观察模式跳过未配置风控桩并标注待人工核查 =====
         active_symbols = list(symbol_list)
         if self.profile_id == MICROCAP_EXPERIMENTAL_PROFILE:
-            t_m0 = time.perf_counter()
-            if self.microcap_risk_provider is None:
-                pm.stage_pass_count["microcap_eligible"] = 0
-                pm.partial_scan = True
-                pm.partial_reasons.append("NO_MICROCAP_RISK_PROVIDER")
-                return ProfileExecutionResult(
-                    profile_id=self.profile_id,
-                    candidates=(),
-                    all_matched_decisions=(),
-                    gated_out_decisions=(),
-                    errors=(
-                        DataError(
-                            symbol="*",
-                            stage="microcap_risk",
-                            code="NO_MICROCAP_RISK_PROVIDER",
-                            message="Microcap risk provider not configured (Fail Closed)",
+            if self.microcap_advisory_mode:
+                pm.stage_pass_count["microcap_eligible"] = len(active_symbols)
+            else:
+                t_m0 = time.perf_counter()
+                if self.microcap_risk_provider is None:
+                    pm.stage_pass_count["microcap_eligible"] = 0
+                    pm.partial_scan = True
+                    pm.partial_reasons.append("NO_MICROCAP_RISK_PROVIDER")
+                    return ProfileExecutionResult(
+                        profile_id=self.profile_id,
+                        candidates=(),
+                        all_matched_decisions=(),
+                        gated_out_decisions=(),
+                        errors=(
+                            DataError(
+                                symbol="*",
+                                stage="microcap_risk",
+                                code="NO_MICROCAP_RISK_PROVIDER",
+                                message="Microcap risk provider not configured (Fail Closed)",
+                            ),
                         ),
-                    ),
-                    partial=True,
-                    partial_reasons=("NO_MICROCAP_RISK_PROVIDER",),
-                )
-
-            risk_snaps, risk_errs, risk_partial = self.microcap_risk_provider.fetch_risk_snapshots(active_symbols)
-            for snap in risk_snaps.values():
-                self.run_context.put_microcap_risk(snap)
-            errors.extend(risk_errs)
-            pm.request_count["microcap_risk"] = self.microcap_risk_provider.requests_used
-            if risk_partial:
-                partial = True
-                partial_reasons.append("MICROCAP_RISK_BUDGET_EXHAUSTED")
-
-            eligible_syms, rejected_map = self.microcap_gate.filter_eligible_symbols(
-                active_symbols, risk_snaps
-            )
-            for sym, reasons in rejected_map.items():
-                errors.append(
-                    DataError(
-                        symbol=sym,
-                        stage="microcap_gate",
-                        code="MICROCAP_INELIGIBLE",
-                        message=";".join(reasons),
+                        partial=True,
+                        partial_reasons=("NO_MICROCAP_RISK_PROVIDER",),
                     )
-                )
-            active_symbols = eligible_syms
-            pm.stage_pass_count["microcap_eligible"] = len(active_symbols)
-            pm.record_latency("stage_m0_risk", (time.perf_counter() - t_m0) * 1000.0)
 
-            if not active_symbols:
-                pm.partial_scan = partial
-                pm.partial_reasons.extend(partial_reasons)
-                return ProfileExecutionResult(
-                    profile_id=self.profile_id,
-                    candidates=(),
-                    all_matched_decisions=(),
-                    gated_out_decisions=(),
-                    errors=tuple(errors),
-                    partial=partial,
-                    partial_reasons=tuple(partial_reasons),
+                risk_snaps, risk_errs, risk_partial = self.microcap_risk_provider.fetch_risk_snapshots(active_symbols)
+                for snap in risk_snaps.values():
+                    self.run_context.put_microcap_risk(snap)
+                errors.extend(risk_errs)
+                pm.request_count["microcap_risk"] = self.microcap_risk_provider.requests_used
+                if risk_partial:
+                    partial = True
+                    partial_reasons.append("MICROCAP_RISK_BUDGET_EXHAUSTED")
+
+                eligible_syms, rejected_map = self.microcap_gate.filter_eligible_symbols(
+                    active_symbols, risk_snaps
                 )
+                for sym, reasons in rejected_map.items():
+                    errors.append(
+                        DataError(
+                            symbol=sym,
+                            stage="microcap_gate",
+                            code="MICROCAP_INELIGIBLE",
+                            message=";".join(reasons),
+                        )
+                    )
+                active_symbols = eligible_syms
+                pm.stage_pass_count["microcap_eligible"] = len(active_symbols)
+                pm.record_latency("stage_m0_risk", (time.perf_counter() - t_m0) * 1000.0)
+
+                if not active_symbols:
+                    pm.partial_scan = partial
+                    pm.partial_reasons.extend(partial_reasons)
+                    return ProfileExecutionResult(
+                        profile_id=self.profile_id,
+                        candidates=(),
+                        all_matched_decisions=(),
+                        gated_out_decisions=(),
+                        errors=tuple(errors),
+                        partial=partial,
+                        partial_reasons=tuple(partial_reasons),
+                    )
 
         # ===== Stage B: 中短周期历史 (standard=65d, microcap=35d) =====
         t_b = time.perf_counter()
@@ -386,7 +410,11 @@ class StagedProfilePipeline:
                     if _cheap_gate_needs_long_history(v, active_plan.long_strategy_ids)
                 ]
             else:
-                stage_c_candidates = list(stage_b_views.keys())
+                stage_c_candidates = [
+                    sym
+                    for sym, v in stage_b_views.items()
+                    if _cheap_gate_microcap_stage_c(v)
+                ]
 
             need_c = self.run_context.symbols_needing_history(
                 self.profile_id, stage_c_candidates, active_plan.stage_c_days

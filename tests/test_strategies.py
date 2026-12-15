@@ -260,6 +260,66 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         self.assertEqual(d_mid_ll.score_components["lower_low_structure"], 5.0)
         self.assertEqual(d_mid_hl.score_components["lower_low_structure"], 0.0)
 
+    def test_mean_reversion_rejects_flat_macd_and_wide_stop_risk(self):
+        """MACD 底背离必须要求 DIF 严格抬高（拒绝 0.0 持平），且结构失效位超 -12% 时拒绝以保证 initial_stop <= invalidation。"""
+        as_of = date(2026, 12, 14)
+        dates = trading_dates_ending_at(as_of, 60)
+        n = 25
+        lows = np.full(n, 10.0)
+        highs = np.full(n, 10.5)
+        lows[5] = 7.84
+        highs[10] = 9.0
+        lows[20] = 6.91
+        difs = np.full(n, -0.5)
+        deas = np.full(n, -0.4)
+        hists = np.full(n, -0.1)
+        difs[5] = -0.87
+        difs[20] = -0.87  # 完全持平 -> 必须拒绝
+        difs[-2], deas[-2] = -0.30, -0.25
+        difs[-1], deas[-1] = -0.20, -0.22
+        hists[-3], hists[-2], hists[-1] = -0.12, -0.05, 0.02
+
+        ok_flat, _ = MeanReversionExhaustionStrategy.find_macd_divergence(
+            lows, highs, difs, deas, hists, dates[-n:]
+        )
+        self.assertFalse(ok_flat)
+
+        # DIF 严格抬高 -> 正常通过
+        difs_ok = difs.copy()
+        difs_ok[20] = -0.60
+        ok_lift, info = MeanReversionExhaustionStrategy.find_macd_divergence(
+            lows, highs, difs_ok, deas, hists, dates[-n:]
+        )
+        self.assertTrue(ok_lift)
+        self.assertGreater(info["l2_dif"] - info["l1_dif"], 0.0)
+
+        # 结构失效位距离现价超过 -12%（如 $8.57 vs $6.91）-> 拒绝，绝不出现 Stop > Invalidation
+        base_df = make_ohlcv_df(dates, [8.57] * 60, volumes=[1_000_000.0] * 60)
+        strat = MeanReversionExhaustionStrategy()
+        ctx = self._build_ctx("XE", base_df, strat, as_of)
+        orig_rsi = strat.find_rsi_divergence
+        orig_macd = strat.find_macd_divergence
+        try:
+            strat.find_rsi_divergence = lambda *a, **kw: (False, {})
+            strat.find_macd_divergence = lambda *a, **kw: (
+                True,
+                {
+                    "l1_date": dates[-15],
+                    "l2_date": dates[-5],
+                    "l1_low": 7.84,
+                    "l1_dif": -0.87,
+                    "l2_low": 6.91,
+                    "l2_dif": -0.60,
+                },
+            )
+            dec = strat.evaluate_setup(ctx)
+        finally:
+            strat.find_rsi_divergence = orig_rsi
+            strat.find_macd_divergence = orig_macd
+
+        self.assertFalse(dec.matched)
+        self.assertIn("STOP_RISK_TOO_WIDE", dec.rejection_reasons)
+
 
 if __name__ == "__main__":
     unittest.main()

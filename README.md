@@ -48,7 +48,8 @@ python main.py
 | `AI_THINKING_ENABLED` | 否 | `False` | 是否开启深度思考模式（默认关闭，响应更快且省 Token） | `scanner/config/ai.py` |
 | `AI_MAX_TOKENS` | 否 | `4096` | 单次 AI 回复最大 Token 数 | `scanner/config/ai.py` |
 | `DEEPSEEK_TIMEOUT_SEC` | 否 | `30.0` | AI 请求超时时间（秒） | `scanner/config/ai.py` |
-| `ENABLE_MICROCAP_EXPERIMENTAL` | 否 | `false` | 是否开启微盘仙股实验分支（仅在具备完整风险数据时放行） | `scanner/config/scan.py` |
+| `ENABLE_MICROCAP_EXPERIMENTAL` | 否 | `true` | 是否开启底部独立「仙股观察区」（默认开启，绝不混入正常股） | `scanner/config/scan.py` |
+| `MICROCAP_ADVISORY_MODE` | 否 | `true` | 仙股观察模式（未接入专业价差/稀释数据时仅输出纯技术形态观察清单并附风控警示；设为 `false` 切换为严格 Fail-Closed） | `scanner/config/scan.py` |
 
 > 本地仅调试扫描结果、不想发邮件时，可将 `scanner/config/mail.py` 中的 `EMAIL_ENABLED` 改为 `False`。
 

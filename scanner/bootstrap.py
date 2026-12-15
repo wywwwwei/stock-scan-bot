@@ -18,6 +18,7 @@ from scanner.config.scan import (
     HISTORY_BATCH_SIZE,
     HISTORY_TIMEOUT_SEC,
     MAX_BATCH_CONCURRENCY,
+    MICROCAP_ADVISORY_MODE,
     MICROCAP_EXPERIMENTAL_STRATEGIES,
     PREFILTER_BATCH_SIZE,
     SCAN_MAX_WORKERS,
@@ -66,6 +67,7 @@ def create_orchestrator() -> ScanOrchestrator:
     microcap_cfg = replace(
         MICROCAP_EXPERIMENTAL_CONFIG,
         enabled=ENABLE_MICROCAP_EXPERIMENTAL,
+        advisory_mode=MICROCAP_ADVISORY_MODE,
     )
 
     return ScanOrchestrator(

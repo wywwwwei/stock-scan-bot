@@ -52,7 +52,7 @@ TARGET_STOCKS: List[str] = []
 INCLUDE_ETFS: bool = False
 
 # ===== Common Stage A & 分阶段请求配置 =====
-PREFILTER_BATCH_SIZE: int = 80
+PREFILTER_BATCH_SIZE: int = 100
 PREFILTER_SLEEP_SEC: float = 0.0
 
 HISTORY_BATCH_SIZE: int = 40
@@ -75,6 +75,6 @@ DEFAULT_REQUEST_BUDGET = RequestBudget(
     max_fundamental_requests=40,
     max_event_requests=40,
     max_microcap_enrichment_requests=30,
-    max_stage_duration_seconds=300.0,
-    max_total_duration_seconds=900.0,
+    max_stage_duration_seconds=600.0,
+    max_total_duration_seconds=1000.0,
 )

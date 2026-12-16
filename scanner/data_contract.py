@@ -42,12 +42,30 @@ class StageCoverage:
         return self.expected == (self.valid + self.data_failed + self.budget_unprocessed)
 
     @property
-    def status(self) -> SnapshotStatus:
+    def coverage_ratio(self) -> float:
+        if self.expected <= 0:
+            return 1.0
+        return self.valid / self.expected
+
+    def resolve_status(self, min_complete_coverage_ratio: float = 0.98) -> SnapshotStatus:
+        """
+        区分彻底失败、预算/覆盖缺口告警与全市场极少量脏数据清洗：
+        - 预期非空但 0 有效 -> failed；
+        - 任意预算/时限未处理（budget_unprocessed > 0）-> partial；
+        - 有效覆盖率低于 min_complete_coverage_ratio（默认 98%）-> partial；
+        - 0 预算未处理且覆盖率达标（仅极少量退市/停牌坏数据被质量门禁剔除）-> complete（仍完整记录 data_failed 供对账）。
+        """
         if self.expected > 0 and self.valid == 0:
             return "failed"
-        if self.valid < self.expected:
+        if self.budget_unprocessed > 0:
+            return "partial"
+        if self.expected > 0 and self.coverage_ratio < min_complete_coverage_ratio:
             return "partial"
         return "complete"
+
+    @property
+    def status(self) -> SnapshotStatus:
+        return self.resolve_status()
 
 
 class ReadOnlyBarView:

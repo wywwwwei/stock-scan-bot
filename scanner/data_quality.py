@@ -47,10 +47,12 @@ class DataQualityGate:
         required_columns: Sequence[str] = REQUIRED_OHLCV_COLUMNS,
         require_exact_session: bool = True,
         check_session_gaps: bool = True,
+        min_complete_coverage_ratio: float = 0.98,
     ) -> None:
         self.required_columns = tuple(required_columns)
         self.require_exact_session = require_exact_session
         self.check_session_gaps = check_session_gaps
+        self.min_complete_coverage_ratio = min_complete_coverage_ratio
         self._calendar = CompletedSessionResolver()
 
     def validate_single(
@@ -357,10 +359,13 @@ class DataQualityGate:
             budget_unprocessed=budget_unprocessed_count,
         )
 
-        if expected_count > 0 and valid_count == 0:
+        coverage_status = coverage.resolve_status(
+            min_complete_coverage_ratio=self.min_complete_coverage_ratio
+        )
+        if coverage_status == "failed":
             status: SnapshotStatus = "failed"
             effective_partial = True
-        elif partial or valid_count < expected_count:
+        elif partial or coverage_status == "partial":
             status = "partial"
             effective_partial = True
         else:

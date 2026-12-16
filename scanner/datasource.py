@@ -554,8 +554,12 @@ class YahooFinanceDataSource:
                     if not fb_df.empty:
                         chunk_results[sym] = fb_df
                     else:
-                        chunk_partial = True
-                        code = deadline_code if self._is_past_deadline(eff_deadline) else "MISSING_AFTER_FALLBACK"
+                        if self._is_past_deadline(eff_deadline):
+                            chunk_partial = True
+                            code = deadline_code
+                        else:
+                            # 单股补取正常完成但上游无行情（如退市股），交由 DataQualityGate 计入 data_failed 并按覆盖率阈值判定状态
+                            code = "MISSING_AFTER_FALLBACK"
                         chunk_errors.append(
                             DataError(
                                 symbol=sym,

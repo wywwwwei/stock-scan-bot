@@ -458,6 +458,29 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
         report.manifest.adjustment_mode, report.manifest.adjustment_mode
     )
 
+    clean_audit_html = ""
+    if not report.is_partial and not report.is_failed:
+        cov_parts: List[str] = []
+        if (
+            report.common_coverage is not None
+            and report.common_coverage.expected > 0
+            and report.common_coverage.data_failed > 0
+        ):
+            c = report.common_coverage
+            cov_parts.append(f"Stage A {c.valid}/{c.expected}（质量门禁剔除 {c.data_failed} 只）")
+        if (
+            report.standard_result.coverage is not None
+            and report.standard_result.coverage.expected > 0
+            and report.standard_result.coverage.data_failed > 0
+        ):
+            sc = report.standard_result.coverage
+            cov_parts.append(f"正常股 Stage B {sc.valid}/{sc.expected}（质量门禁剔除 {sc.data_failed} 只）")
+        if cov_parts:
+            clean_audit_html = (
+                "<div style='margin-top:8px;font-size:11.5px;color:#475569;'>"
+                f"📋 <b>覆盖对账：</b>{html_lib.escape('；'.join(cov_parts))}（预算未处理 0，覆盖率达标）</div>"
+            )
+
     return f"""
 <div id="top" style="background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%); border: 1px solid #cbd5e1; border-left: 6px solid #2563eb; border-radius: 8px; padding: 14px 18px; margin-bottom: 22px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px;">
@@ -475,6 +498,7 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
     <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">🎯 今日核心确定性排名 Top 焦点池（真实结构失效位）：</div>
     {picks_content}
   </div>
+  {clean_audit_html}
   <div style="margin-top: 10px; padding: 6px 10px; background-color: #fef2f2; border: 1px solid #fee2e2; border-radius: 4px; font-size: 11.5px; color: #991b1b;">
     ⚠️ <b>研究清单声明：</b>本报告基于已完成日线生成，所有失效位与初始止损由策略依据真实结构位与 ATR 计算；仅供盘后研究与风控参考。
   </div>

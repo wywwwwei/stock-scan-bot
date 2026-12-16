@@ -158,6 +158,31 @@ class TestDataQualityAndReadOnlyView(unittest.TestCase):
         self.assertEqual(snap_ok.coverage.valid, 10)
         self.assertTrue(snap_ok.coverage.reconciled)
 
+    def test_coverage_threshold_distinguishes_minor_data_cleaning_vs_budget_skip(self):
+        """0 预算未处理且覆盖率 >= 98% 时仅记入 data_failed 对账不误报 partial；任意预算未处理或 < 98% 必报 partial。"""
+        from scanner.data_contract import StageCoverage
+
+        # 1197/1200（99.75% >= 98%，预算未处理 0）-> complete，同时保留 data_failed=3 对账
+        cov_clean = StageCoverage(
+            stage="stage_b", expected=1200, valid=1197, data_failed=3, budget_unprocessed=0
+        )
+        self.assertTrue(cov_clean.reconciled)
+        self.assertEqual(cov_clean.status, "complete")
+
+        # 1199/1200 但有 1 只预算/时限未处理 -> 必须报 partial
+        cov_budget = StageCoverage(
+            stage="stage_b", expected=1200, valid=1199, data_failed=0, budget_unprocessed=1
+        )
+        self.assertTrue(cov_budget.reconciled)
+        self.assertEqual(cov_budget.status, "partial")
+
+        # 97/100（97% < 98%，即使预算未处理 0）-> 必须报 partial
+        cov_low = StageCoverage(
+            stage="stage_b", expected=100, valid=97, data_failed=3, budget_unprocessed=0
+        )
+        self.assertTrue(cov_low.reconciled)
+        self.assertEqual(cov_low.status, "partial")
+
 
 if __name__ == "__main__":
     unittest.main()

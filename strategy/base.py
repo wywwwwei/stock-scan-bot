@@ -137,7 +137,7 @@ class BaseStrategy:
                 }
             )
         snap = context.snapshot
-        if snap is None or snap.is_stale:
+        if snap is None or snap.is_stale or snap.is_premarket or snap.is_incomplete_bar:
             return StrategyDecision(
                 **{
                     **setup.__dict__,

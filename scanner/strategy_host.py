@@ -101,3 +101,57 @@ class StrategyHost:
             decisions.append(decision)
 
         return HostRunResult(decisions=tuple(decisions), errors=tuple(errors))
+
+    def evaluate_symbol_with_contexts(
+        self,
+        contexts_by_strategy_id: Mapping[str, DailyStrategyContext],
+        allowed_strategy_ids: Optional[set[str]] = None,
+    ) -> HostRunResult:
+        """
+        按策略独立的固定窗口上下文执行评估，保证不同策略互不污染特征窗口与预热长度。
+        """
+        decisions: List[StrategyDecision] = []
+        errors: List[DataError] = []
+
+        for strategy in self.strategies:
+            sid = strategy.manifest.strategy_id
+            if allowed_strategy_ids is not None and sid not in allowed_strategy_ids:
+                continue
+            context = contexts_by_strategy_id.get(sid)
+            if context is None:
+                continue
+            if context.profile_id != self.profile_id:
+                raise ValueError(
+                    f"StrategyHost[{self.profile_id}] refused context with profile_id={context.profile_id}"
+                )
+            if len(context.bars) < strategy.manifest.minimum_history_days:
+                continue
+
+            try:
+                decision = strategy.evaluate_setup(context)
+            except Exception as exc:
+                errors.append(
+                    DataError(
+                        symbol=context.symbol,
+                        stage=f"strategy:{sid}",
+                        code="STRATEGY_ERROR",
+                        message=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+                continue
+
+            trace_err = self._validate_decision_traceability(decision)
+            if trace_err is not None:
+                errors.append(
+                    DataError(
+                        symbol=context.symbol,
+                        stage=f"strategy:{sid}",
+                        code="DECISION_TRACEABILITY_VIOLATION",
+                        message=trace_err,
+                    )
+                )
+                continue
+
+            decisions.append(decision)
+
+        return HostRunResult(decisions=tuple(decisions), errors=tuple(errors))

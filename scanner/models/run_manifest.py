@@ -15,6 +15,7 @@ class RequestBudget:
     max_batch_requests: int = 200
     max_fallback_requests: int = 40
     max_fundamental_requests: int = 40
+    max_event_requests: int = 40
     max_microcap_enrichment_requests: int = 30
     max_stage_duration_seconds: float = 300.0
     max_total_duration_seconds: float = 900.0

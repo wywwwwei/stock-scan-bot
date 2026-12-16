@@ -64,11 +64,16 @@ SCAN_MAX_WORKERS: int = 8
 YF_MAX_CALLS_PER_SEC: int = 4
 MAX_BATCH_CONCURRENCY: int = 2
 
+# ===== 市场宽度代表性阈值（低于该阈值不用于降级全市场状态）=====
+MIN_BREADTH_SAMPLE_SIZE: int = 50
+MIN_BREADTH_COVERAGE_RATIO: float = 0.70
+
 # ===== 单次 Run 硬请求预算 =====
 DEFAULT_REQUEST_BUDGET = RequestBudget(
     max_batch_requests=250,
     max_fallback_requests=40,
     max_fundamental_requests=40,
+    max_event_requests=40,
     max_microcap_enrichment_requests=30,
     max_stage_duration_seconds=300.0,
     max_total_duration_seconds=900.0,

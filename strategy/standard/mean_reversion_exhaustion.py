@@ -283,7 +283,7 @@ class MeanReversionExhaustionStrategy(BaseStrategy):
             lows, highs, difs, deas, hists, all_dates
         )
 
-        # 大盘处于 bear_defensive 时，仅保留胜率更高的 MACD 水下底背离（屏蔽纯 RSI 信号）
+        # 大盘处于 bear_defensive 时，默认仅保留 MACD 水下底背离（屏蔽纯 RSI 信号）
         if (
             self.bear_defensive_macd_only
             and context.market_context is not None

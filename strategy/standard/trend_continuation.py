@@ -106,6 +106,8 @@ class TrendContinuationStrategy(BaseStrategy):
 
         if len(bars) >= 200 and ma200 is not None and not pd.isna(ma200) and ma50_f < float(ma200):
             return self._reject(context, ["MA50_BELOW_MA200"], history_quality=history_quality)
+        if len(bars) < 200 and context.features.get("long_history_verified") is False:
+            return self._reject(context, ["LONG_HISTORY_UNVERIFIED"], history_quality="partial")
 
         # 要求 MA20 近 5 个交易日呈明确上升斜率，过滤横盘走平阶段的伪回踩
         ma20_series = bars.to_numpy(FieldKey.MA20.value)
@@ -168,6 +170,11 @@ class TrendContinuationStrategy(BaseStrategy):
 
         atr_val = float(atr14) if (atr14 is not None and not pd.isna(atr14) and float(atr14) > 0) else today_close * 0.02
         rs_raw = context.features.get(FieldKey.REL_STRENGTH_SCORE.value)
+        rs_status = str(
+            context.features.get(
+                "rs_status", "available" if rs_raw is not None else "unavailable"
+            )
+        )
         rs_score = float(rs_raw) * 0.30 if rs_raw is not None else 15.0
 
         if is_pocket:
@@ -211,6 +218,11 @@ class TrendContinuationStrategy(BaseStrategy):
             Evidence("setup_type", setup_type, setup_label),
             Evidence("ma20_abs_dist", round(abs_ma20_dist, 5), f"{abs_ma20_dist*100:.2f}%"),
             Evidence("vol_ratio_20", round(float(vol_ratio_20), 2), metric_label),
+            Evidence(
+                "rel_strength_status",
+                rs_status,
+                f"RS={round(float(rs_raw), 1)}" if rs_raw is not None else "benchmark unavailable",
+            ),
             Evidence("atr14", round(atr_val, 3), stop_basis),
         )
 

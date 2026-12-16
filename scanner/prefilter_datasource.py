@@ -41,9 +41,11 @@ class YahooBatchPrefilterDataSource:
         symbols: List[str],
         as_of_session: Optional[date] = None,
         quality_gate: Optional[DataQualityGate] = None,
+        run_deadline: Optional[float] = None,
     ) -> MarketDataSnapshot:
         """
         拉取全市场最近 5 日行情，经过 DataQualityGate 校验并输出不可变 MarketDataSnapshot。
+        对单批内遗漏的标的在预算内补取，未补回则显式纳入覆盖缺口。
         """
         if as_of_session is None:
             as_of_session = CompletedSessionResolver().resolve().as_of_session
@@ -60,7 +62,8 @@ class YahooBatchPrefilterDataSource:
             batch_size=self.batch_size,
             timeout_sec=self.timeout_sec,
             stage="stage_a_5d",
-            allow_fallback=False,  # 全市场粗筛不逐只 fallback，防止风暴
+            allow_fallback=True,
+            run_deadline=run_deadline,
         )
 
         return gate.validate_batch(

@@ -71,3 +71,5 @@ class StrategyDecision:
         "not_evaluated",
     ] = "eod_setup"
     trigger_timestamp: Optional[datetime] = None
+    event_status: Literal["not_required", "checked_clear", "upcoming", "unknown"] = "not_required"
+    event_note: str = ""

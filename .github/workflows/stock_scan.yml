@@ -3,10 +3,22 @@ name: Run Stock Scanner
 
 on:
   workflow_dispatch:
+    inputs:
+      enable_microcap:
+        description: 'Enable isolated microcap observation zone (true/false)'
+        required: false
+        default: 'true'
+        type: string
+      microcap_advisory_mode:
+        description: 'Run microcap in unverified technical observation mode (true/false)'
+        required: false
+        default: 'true'
+        type: string
 
 jobs:
   run-script:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: scan_env
 
     steps:
@@ -16,7 +28,7 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
-        python-version: '3.x'
+        python-version: '3.12'
 
     - name: Install dependencies
       run: |
@@ -29,9 +41,12 @@ jobs:
 
     - name: Run stock scanner
       env:
+        PYTHONUNBUFFERED: '1'
         EMAIL_NAME: ${{ secrets.EMAIL_NAME }}
         EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
         RECIPIENT_EMAIL: ${{ secrets.RECIPIENT_EMAIL }}
         DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        ENABLE_MICROCAP_EXPERIMENTAL: ${{ inputs.enable_microcap || 'true' }}
+        MICROCAP_ADVISORY_MODE: ${{ inputs.microcap_advisory_mode || 'true' }}
       run: |
         python main.py

@@ -79,6 +79,7 @@ EVIDENCE_LABELS = {
     "squeeze_days_10d": "近10日挤压天数",
     "squeeze_momentum": "挤压动量",
     "rel_strength_score": "相对强度",
+    "rel_strength_status": "相对强度状态",
     "rev_growth": "营收增速",
     "eps_growth": "EPS 增速",
     "roe": "ROE",
@@ -277,35 +278,101 @@ def _format_evidence_summary(cand: CandidateScore, limit: int = 3) -> str:
     return "; ".join(parts)
 
 
+def _format_coverage_text(report: ScanRunReport) -> str:
+    parts: List[str] = []
+    if report.common_coverage is not None and report.common_coverage.expected > 0:
+        c = report.common_coverage
+        parts.append(
+            f"Stage A 覆盖 {c.valid}/{c.expected}（数据失败 {c.data_failed}，预算未处理 {c.budget_unprocessed}）"
+        )
+    if (
+        report.standard_result.coverage is not None
+        and report.standard_result.coverage.expected > 0
+    ):
+        sc = report.standard_result.coverage
+        parts.append(
+            f"正常股 Stage B 覆盖 {sc.valid}/{sc.expected}（数据失败 {sc.data_failed}，预算未处理 {sc.budget_unprocessed}）"
+        )
+    return "；".join(parts)
+
+
 def _format_partial_banner_html(report: ScanRunReport) -> str:
-    if not report.is_partial:
+    if not report.is_partial and not report.is_failed:
         return ""
     reasons: List[str] = []
-    if report.common_partial:
+    if report.common_status == "failed":
+        reasons.append("Common Stage A failed (0 valid symbols)")
+    elif report.common_partial:
         reasons.append("Common Stage A incomplete")
-    if report.standard_result.partial:
+    if report.standard_result.partial or report.standard_result.status != "complete":
         reasons.extend(report.standard_result.partial_reasons or ("Standard profile partial",))
-    if report.microcap_result and report.microcap_result.partial:
+    if report.microcap_result and (
+        report.microcap_result.partial or report.microcap_result.status != "complete"
+    ):
         reasons.extend(report.microcap_result.partial_reasons or ("Microcap profile partial",))
     reason_str = ", ".join(dict.fromkeys(reasons)) or "Budget or provider failure"
+    cov_str = _format_coverage_text(report)
+    cov_html = f"<div style='margin-top:4px;'>覆盖对账：{html_lib.escape(cov_str)}</div>" if cov_str else ""
+
+    if report.is_failed:
+        return (
+            "<div style='background-color:#fef2f2;border:2px solid #b91c1c;border-radius:8px;"
+            "padding:12px 16px;margin-bottom:18px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;'>"
+            "<strong style='color:#991b1b;font-size:14.5px;'>❌ SCAN FAILED (扫描失败 · 未获取有效行情)</strong>"
+            f"<div style='color:#7f1d1d;font-size:12.5px;margin-top:4px;'>"
+            f"本轮扫描对非空股票池未能产出有效日线数据（原因：{html_lib.escape(reason_str)}）。"
+            "<b>本报告并非零候选结果，请排查数据源状态或交易日行情延迟。</b>"
+            f"{cov_html}</div></div>"
+        )
+
     return (
         "<div style='background-color:#fef2f2;border:2px solid #dc2626;border-radius:8px;"
         "padding:12px 16px;margin-bottom:18px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;'>"
         "<strong style='color:#991b1b;font-size:14px;'>⚠️ INCOMPLETE / PARTIAL SCAN WARNING (不完整扫描警告)</strong>"
         f"<div style='color:#7f1d1d;font-size:12.5px;margin-top:4px;'>"
         f"本次扫描因请求预算耗尽或数据源批次失败未能覆盖全部股票池（原因：{html_lib.escape(reason_str)}）。"
-        "以下结果仅为已采集样本，<b>请勿将其解读为全市场完整 0 命中</b>。</div></div>"
+        "以下结果仅为已采集样本，<b>请勿将其解读为全市场完整 0 命中</b>。"
+        f"{cov_html}</div></div>"
+    )
+
+
+def _format_intraday_notice_html(report: ScanRunReport) -> str:
+    if report.manifest.mode != "intraday" or report.intraday_triggers_evaluated:
+        return ""
+    return (
+        "<div style='background-color:#eff6ff;border:1px solid #93c5fd;border-left:5px solid #2563eb;"
+        "border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:12.5px;color:#1e3a8a;"
+        "font-family:-apple-system,BlinkMacSystemFont,sans-serif;'>"
+        "ℹ️ <b>盘中运行提示：</b>当前未接入分钟行情源，本报告仅提供上一已完成交易日（D-1，"
+        f"{report.manifest.as_of_session}）的日线候选观察，不包含当日盘中触发确认。"
+        "</div>"
     )
 
 
 def _format_executive_summary_html(report: ScanRunReport) -> str:
     regime = report.market_regime
     ctx = report.market_context
-    regime_name = getattr(regime, "regime_name", "未知状态") if regime else "未知状态"
+    regime_name = (
+        ctx.regime_name
+        if (ctx is not None and ctx.regime_name)
+        else (getattr(regime, "regime_name", "未知状态") if regime else "未知状态")
+    )
     temp = getattr(regime, "temperature", "--") if regime else "--"
     bias_color = getattr(regime, "bias_color", "#64748b") if regime else "#64748b"
     narrative = getattr(regime, "macro_narrative", "") if regime else ""
     confidence = ctx.confidence if ctx else 0.0
+
+    raw_note_html = ""
+    if (
+        ctx is not None
+        and ctx.raw_index_regime_id
+        and ctx.raw_index_regime_id != ctx.regime_id
+        and ctx.raw_index_regime_name
+    ):
+        raw_note_html = (
+            f" <span style='color:#64748b;font-size:11.5px;'>"
+            f"（原始指数状态：{html_lib.escape(ctx.raw_index_regime_name)}，已按市场宽度降级）</span>"
+        )
 
     regime_id = ctx.regime_id if ctx else "unknown"
     if regime_id == "bull_attack":
@@ -314,6 +381,8 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
         gate_note = "偏热警戒：屏蔽 TTM 挤压，放行成长 / 突破 / 回踩 / 背离"
     elif regime_id == "bear_defensive":
         gate_note = "弱势防守：屏蔽进攻与趋势策略，仅放行 MACD 水下底背离"
+    elif regime_id == "unknown":
+        gate_note = "状态未知：屏蔽追高突破与 TTM 挤压，保留防御性观察"
     else:
         gate_note = "回踩洗盘：屏蔽追高突破与 TTM 挤压，放行成长 / 回踩 / 背离"
 
@@ -334,6 +403,13 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
                 f"font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;'>"
                 f"🎯 {labels[0]} ({cand.total_score:.1f}分)</span>"
             )
+        ev_badge = ""
+        if cand.event_status == "unknown":
+            ev_badge = (
+                " <span style='background-color:#fef3c7;color:#92400e;border:1px solid #fcd34d;"
+                "font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:4px;'>"
+                "⚠️ 待核验财报</span>"
+            )
 
         picks_html_list.append(
             f"""
@@ -341,7 +417,7 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
           <div>
             <b style="color: #0f172a; font-size: 13.5px;">{html_lib.escape(cand.symbol)}</b>
             <span style="color: #475569; font-weight: 600; margin-left: 4px;">${cand.entry_reference:.2f}</span>
-            <span style="margin-left: 8px;">{badge}</span>
+            <span style="margin-left: 8px;">{badge}{ev_badge}</span>
           </div>
           <div style="color: #64748b; font-size: 12px;">
             <span>失效位: <b style="color: #334155;">${cand.invalidation_level:.2f}</b></span> &nbsp;|&nbsp;
@@ -353,7 +429,12 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
         )
 
     if not picks_html_list:
-        if report.is_partial:
+        if report.is_failed:
+            picks_content = (
+                "<div style='color:#991b1b;font-weight:700;padding:6px 0;font-size:12.5px;'>"
+                "❌ 扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。</div>"
+            )
+        elif report.is_partial:
             picks_content = (
                 "<div style='color:#991b1b;font-weight:600;padding:6px 0;font-size:12.5px;'>"
                 "⚠️ 扫描不完整（Partial Scan），当前已采集样本中暂无命中候选。</div>"
@@ -385,7 +466,7 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
   </div>
   <div style="margin-bottom: 8px; font-size: 13px; color: #334155;">
     🧭 <b>大势定调：</b><span style="color: {bias_color}; font-weight: 700;">{regime_name}</span>
-    （置信度 {confidence:.0%}） &nbsp;|&nbsp;
+    （规则置信度 {confidence:.0%}）{raw_note_html} &nbsp;|&nbsp;
     <b>温度：</b>{temp} &nbsp;|&nbsp;
     <b>门禁：</b><span style="color: #047857; font-weight: 600;">{gate_note}</span>
   </div>
@@ -444,11 +525,25 @@ def _format_candidates_table_html(
                 f"🔥 共振：{' + '.join(html_lib.escape(x) for x in matched_labels)}</span></div>"
             )
 
+        event_html = ""
+        if cand.event_status == "unknown":
+            event_html = (
+                "<div style='margin-top:4px;'><span style='background-color:#fef3c7;color:#92400e;"
+                "border:1px solid #fcd34d;font-size:10.5px;font-weight:600;padding:1px 5px;border-radius:4px;'>"
+                "⚠️ 待人工核验财报</span></div>"
+            )
+        elif cand.event_status == "checked_clear":
+            event_html = (
+                "<div style='margin-top:4px;'><span style='background-color:#dcfce7;color:#166534;"
+                "border:1px solid #86efac;font-size:10.5px;font-weight:600;padding:1px 5px;border-radius:4px;'>"
+                "✅ 财报窗已核验</span></div>"
+            )
+
         rows_html.append(
             f"<tr style='background-color:{bg};'>"
             f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:700;color:{accent_color};white-space:nowrap;'>{html_lib.escape(cand.symbol)}</td>"
             f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:700;color:#b45309;white-space:nowrap;'>{cand.total_score:.1f}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;white-space:nowrap;'><b>{html_lib.escape(strat_label)}</b><br><span style='color:#64748b;font-size:11.5px;'>{html_lib.escape(setup_label)}</span>{resonance_html}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #e2e8f0;white-space:nowrap;'><b>{html_lib.escape(strat_label)}</b><br><span style='color:#64748b;font-size:11.5px;'>{html_lib.escape(setup_label)}</span>{resonance_html}{event_html}</td>"
             f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-weight:600;white-space:nowrap;'>${cand.entry_reference:.2f}</td>"
             f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:12px;'>失效: <b>${cand.invalidation_level:.2f}</b><br>止损: <b style='color:#dc2626;'>${cand.initial_stop:.2f}</b><br><span style='color:#64748b;font-size:11px;'>{stop_basis_cn}</span></td>"
             f"<td style='padding:8px 10px;border:1px solid #e2e8f0;font-size:12px;white-space:nowrap;'>风险: ${cand.risk_per_share:.2f}<br>目标: {target_str}</td>"
@@ -474,12 +569,29 @@ def format_report_text(
         "=" * 70,
         f"Run Manifest: id={report.manifest.run_id} | commit={report.manifest.commit_sha} | "
         f"mode={report.manifest.mode} | as_of_session={report.manifest.as_of_session} | "
-        f"adj={report.manifest.adjustment_mode}",
+        f"adj={report.manifest.adjustment_mode} | status={report.run_status}",
         "=" * 70,
     ]
 
-    if report.is_partial:
+    if report.manifest.mode == "intraday" and not report.intraday_triggers_evaluated:
+        lines.append(
+            "ℹ️ 盘中运行提示：当前未接入分钟行情源，本报告仅提供上一已完成交易日（D-1）的日线候选观察。"
+        )
+        lines.append("")
+
+    if report.is_failed:
+        lines.append("❌ [SCAN FAILED] 本轮扫描未能获取有效标的日线，请勿按零候选解读！")
+        cov_str = _format_coverage_text(report)
+        if cov_str:
+            lines.append(f"   覆盖对账: {cov_str}")
+        if report.standard_result.partial_reasons:
+            lines.append(f"   Standard reasons: {', '.join(report.standard_result.partial_reasons)}")
+        lines.append("")
+    elif report.is_partial:
         lines.append("⚠️ [INCOMPLETE / PARTIAL SCAN] 本次扫描不完整，请勿按完整全市场 0 命中解读！")
+        cov_str = _format_coverage_text(report)
+        if cov_str:
+            lines.append(f"   覆盖对账: {cov_str}")
         if report.standard_result.partial_reasons:
             lines.append(f"   Standard partial reasons: {', '.join(report.standard_result.partial_reasons)}")
         if report.microcap_result and report.microcap_result.partial_reasons:
@@ -488,6 +600,15 @@ def format_report_text(
 
     if report.market_regime is not None:
         lines.append(report.market_regime.to_text())
+        if (
+            report.market_context is not None
+            and report.market_context.raw_index_regime_id
+            and report.market_context.raw_index_regime_id != report.market_context.regime_id
+        ):
+            lines.append(
+                f"   Effective Regime: {report.market_context.regime_id} ({report.market_context.regime_name}) "
+                f"| Raw Index Regime: {report.market_context.raw_index_regime_id} ({report.market_context.raw_index_regime_name})"
+            )
         lines.append("")
 
     if ai_advice is not None and hasattr(ai_advice, "to_text"):
@@ -499,18 +620,25 @@ def format_report_text(
     lines.append("【Standard Equity Profile 确定性排名候选】")
     lines.append("-" * 70)
     if not report.standard_candidates:
-        if report.is_partial:
+        if report.is_failed:
+            lines.append("❌ 扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。")
+        elif report.is_partial:
             lines.append("⚠️ 扫描不完整（Partial），已采集样本无命中候选。")
         else:
             lines.append("当前交易日无符合 Standard Equity 策略与风控门禁的标的。")
     else:
         for idx, cand in enumerate(report.standard_candidates, start=1):
             _validate_candidate_for_output(cand, STANDARD_EQUITY_PROFILE)
+            ev_tag = (
+                f" | Event={cand.event_status}"
+                if cand.event_status != "not_required"
+                else ""
+            )
             lines.append(
                 f"{idx:2d}. {cand.symbol:6s} | Score={cand.total_score:5.1f} | "
                 f"{cand.primary_strategy_id}({cand.primary_setup_type}) | "
                 f"Entry=${cand.entry_reference:.2f} | Inval=${cand.invalidation_level:.2f} | "
-                f"Stop=${cand.initial_stop:.2f} ({cand.stop_basis}) | Hist={cand.history_quality}"
+                f"Stop=${cand.initial_stop:.2f} ({cand.stop_basis}) | Hist={cand.history_quality}{ev_tag}"
             )
             lines.append(f"    Evidence: {_format_evidence_summary(cand)}")
 
@@ -551,6 +679,10 @@ def format_report_html(
     if partial_banner:
         parts.append(partial_banner)
 
+    intraday_notice = _format_intraday_notice_html(report)
+    if intraday_notice:
+        parts.append(intraday_notice)
+
     parts.append(_format_executive_summary_html(report))
 
     if report.market_regime is not None:
@@ -572,7 +704,12 @@ def format_report_html(
         "📈 正常股确定性排序候选池（Top N）</h3>"
     )
     if not report.standard_candidates:
-        if report.is_partial:
+        if report.is_failed:
+            parts.append(
+                "<p style='color:#991b1b;font-weight:700;font-size:13px;'>"
+                "❌ 本次扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。</p>"
+            )
+        elif report.is_partial:
             parts.append(
                 "<p style='color:#991b1b;font-weight:600;font-size:13px;'>"
                 "⚠️ 本次扫描不完整（Partial Scan），当前已采集样本中暂无命中候选。</p>"

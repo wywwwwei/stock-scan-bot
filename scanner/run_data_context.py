@@ -4,7 +4,7 @@ from typing import Dict, List, Mapping, Optional, Tuple
 
 from scanner.data_contract import AdjustmentMode, DataError, ReadOnlyBarView
 from scanner.models.profile import ProfileId
-from scanner.models.setup import FundamentalSnapshot, MicrocapRiskSnapshot
+from scanner.models.setup import EventSnapshot, FundamentalSnapshot, MicrocapRiskSnapshot
 
 
 RequestKey = Tuple[str, str, int, str, str, date]
@@ -43,6 +43,7 @@ class RunDataContext:
         self._reuse_counts: Dict[str, Dict[str, int]] = {}
 
         self.fundamentals: Dict[str, FundamentalSnapshot] = {}
+        self.events: Dict[str, EventSnapshot] = {}
         self.microcap_risk: Dict[str, MicrocapRiskSnapshot] = {}
         self.request_failures: List[DataError] = []
 
@@ -140,6 +141,17 @@ class RunDataContext:
             snap = self.fundamentals.get(symbol)
             if snap is not None:
                 self._record_reuse("standard-equity", "fundamentals")
+            return snap
+
+    def put_event(self, snapshot: EventSnapshot) -> None:
+        with self._lock:
+            self.events[snapshot.symbol] = snapshot
+
+    def get_event(self, symbol: str) -> Optional[EventSnapshot]:
+        with self._lock:
+            snap = self.events.get(symbol)
+            if snap is not None:
+                self._record_reuse("standard-equity", "events")
             return snap
 
     def put_microcap_risk(self, snapshot: MicrocapRiskSnapshot) -> None:

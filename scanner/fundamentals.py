@@ -1,7 +1,8 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
+import math
 import threading
 import time
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 import yfinance as yf
 
 from scanner.data_contract import DataError
@@ -20,13 +21,49 @@ def _parse_date_safe(val: object) -> Optional[date]:
         return val
     if isinstance(val, (int, float)) and val > 0:
         try:
-            return datetime.utcfromtimestamp(val).date()
+            return datetime.fromtimestamp(float(val), tz=timezone.utc).date()
         except Exception:
             return None
     try:
         return datetime.fromisoformat(str(val)[:10]).date()
     except Exception:
         return None
+
+
+def _opt_float(val: object) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except Exception:
+        return None
+
+
+def _to_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _is_pit_available(
+    available_at: Optional[date | datetime],
+    as_of_session: Optional[date],
+    eval_cutoff: Optional[datetime],
+) -> bool:
+    if available_at is None:
+        return False
+    if isinstance(available_at, datetime):
+        if eval_cutoff is not None:
+            return _to_utc(available_at) <= _to_utc(eval_cutoff)
+        if as_of_session is not None:
+            return _to_utc(available_at).date() <= as_of_session
+        return True
+    if as_of_session is not None:
+        return available_at <= as_of_session
+    if eval_cutoff is not None:
+        return available_at <= _to_utc(eval_cutoff).date()
+    return True
 
 
 class FundamentalsProvider:
@@ -45,8 +82,16 @@ class FundamentalsProvider:
         offline_snapshots: Optional[Dict[str, FundamentalSnapshot]] = None,
         offline_only: bool = False,
         max_consecutive_auth_failures: int = 5,
+        monotonic_clock: Optional[Callable[[], float]] = None,
+        sleeper: Optional[Callable[[float], None]] = None,
     ) -> None:
-        self._limiter = RateLimiter(1, 1.0 / max(1, max_calls_per_sec))
+        self._clock = monotonic_clock or time.monotonic
+        self._limiter = RateLimiter(
+            1,
+            1.0 / max(1, max_calls_per_sec),
+            monotonic_clock=self._clock,
+            sleeper=sleeper,
+        )
         self.budget = budget or RequestBudget()
         self.stats = RequestStats()
         self._lock = threading.Lock()
@@ -109,7 +154,9 @@ class FundamentalsProvider:
         symbol: str,
         *,
         as_of_session: Optional[date] = None,
+        eval_cutoff: Optional[datetime] = None,
         require_point_in_time: bool = False,
+        deadline: Optional[float] = None,
     ) -> Tuple[Optional[FundamentalSnapshot], Optional[DataError]]:
         with self._lock:
             cached = self._memory_cache.get(symbol)
@@ -123,12 +170,12 @@ class FundamentalsProvider:
                             code="NON_POINT_IN_TIME",
                             message="Fundamental snapshot lacks point-in-time available_at",
                         )
-                    if as_of_session is not None and cached.available_at > as_of_session:
+                    if not _is_pit_available(cached.available_at, as_of_session, eval_cutoff):
                         return None, DataError(
                             symbol=symbol,
                             stage="fundamentals",
                             code="FUTURE_FUNDAMENTAL_LOOKAHEAD",
-                            message=f"available_at={cached.available_at} > as_of={as_of_session}",
+                            message=f"available_at={cached.available_at} > cutoff={eval_cutoff or as_of_session}",
                         )
                 return cached, None
 
@@ -146,6 +193,14 @@ class FundamentalsProvider:
                 stage="fundamentals",
                 code="OFFLINE_FUNDAMENTAL_MISS",
                 message="Offline mode enabled and symbol not in offline snapshots",
+            )
+
+        if deadline is not None and self._clock() >= deadline:
+            return None, DataError(
+                symbol=symbol,
+                stage="fundamentals",
+                code="STAGE_DURATION_BUDGET_EXHAUSTED",
+                message="Fundamental fetch skipped due to duration deadline",
             )
 
         if self.auth_blocked:
@@ -171,7 +226,14 @@ class FundamentalsProvider:
         is_429 = is_timeout = False
 
         try:
-            self._limiter.acquire()
+            acquired, _ = self._limiter.acquire_before(deadline=deadline)
+            if not acquired:
+                return None, DataError(
+                    symbol=symbol,
+                    stage="fundamentals",
+                    code="STAGE_DURATION_BUDGET_EXHAUSTED",
+                    message="Fundamental fetch rate-limiter wait exceeded duration deadline",
+                )
             t1 = time.perf_counter()
 
             info = yf.Ticker(symbol).info or {}
@@ -186,12 +248,12 @@ class FundamentalsProvider:
                     message="Yahoo ticker.info returned empty or unauthorized payload",
                 )
 
-            mcap = float(info.get("marketCap") or 0.0)
-            rev_growth = float(info.get("revenueGrowth") or 0.0)
-            eps_growth = float(info.get("earningsGrowth") or 0.0)
-            roe = float(info.get("returnOnEquity") or 0.0)
-            op_margin = float(info.get("operatingMargins") or 0.0)
-            fcf = float(info.get("freeCashflow") or 0.0)
+            mcap = _opt_float(info.get("marketCap"))
+            rev_growth = _opt_float(info.get("revenueGrowth"))
+            eps_growth = _opt_float(info.get("earningsGrowth"))
+            roe = _opt_float(info.get("returnOnEquity"))
+            op_margin = _opt_float(info.get("operatingMargins"))
+            fcf = _opt_float(info.get("freeCashflow"))
             sector = str(info.get("sector") or "Unknown")
 
             period_end = _parse_date_safe(info.get("mostRecentQuarter"))
@@ -209,9 +271,10 @@ class FundamentalsProvider:
                 sector=sector,
                 reported_at=reported_at,
                 period_end=period_end,
-                available_at=as_of_session,
+                available_at=None,  # 当前采集快照不伪造历史可用时间
+                observed_at=datetime.now(tz=timezone.utc),
                 next_earnings_date=next_earnings,
-                is_point_in_time=False,  # ticker.info 是当前快照，不可冒充历史 point-in-time
+                is_point_in_time=False,
                 source="yfinance.info",
             )
 
@@ -265,7 +328,9 @@ class FundamentalsProvider:
         symbols: Iterable[str],
         *,
         as_of_session: Optional[date] = None,
+        eval_cutoff: Optional[datetime] = None,
         require_point_in_time: bool = False,
+        deadline: Optional[float] = None,
     ) -> Tuple[Dict[str, FundamentalSnapshot], List[DataError], bool]:
         out: Dict[str, FundamentalSnapshot] = {}
         errors: List[DataError] = []
@@ -275,7 +340,9 @@ class FundamentalsProvider:
             snap, err = self.get_snapshot(
                 sym,
                 as_of_session=as_of_session,
+                eval_cutoff=eval_cutoff,
                 require_point_in_time=require_point_in_time,
+                deadline=deadline,
             )
             if snap is not None:
                 out[sym] = snap
@@ -284,6 +351,7 @@ class FundamentalsProvider:
                 if err.code in (
                     "FUNDAMENTAL_BUDGET_EXHAUSTED",
                     "FUNDAMENTAL_PROVIDER_UNAVAILABLE",
+                    "STAGE_DURATION_BUDGET_EXHAUSTED",
                 ):
                     partial = True
 

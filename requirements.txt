@@ -1,5 +1,5 @@
-numpy
-pandas
-requests
-tzdata
-yfinance
+numpy>=2.0.0
+pandas>=2.2.0
+requests>=2.31.0
+tzdata>=2024.1
+yfinance>=1.8.0

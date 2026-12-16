@@ -106,6 +106,8 @@ class TestProfileIsolation(unittest.TestCase):
             has_recent_reverse_split=False,
             is_halted=False,
             upcoming_event=False,
+            observed_at=datetime.now(tz=timezone.utc),
+            source="test_feed",
         )
         ok_gate2, _ = MicrocapEligibilityGate().evaluate_symbol("PNNY", complete_risk)
         self.assertTrue(ok_gate2)
@@ -179,6 +181,8 @@ class TestProfileIsolation(unittest.TestCase):
                 has_recent_reverse_split=False,
                 is_halted=False,
                 upcoming_event=False,
+                observed_at=obs,
+                source="test_feed",
             )
         }
         mc_prov2 = MicrocapRiskDataProvider(offline_snapshots=good_risk)
@@ -264,6 +268,93 @@ class TestProfileIsolation(unittest.TestCase):
         self.assertIn("仙股观察区", html)
         self.assertIn("Microcap Experimental Appendix", html)
         self.assertIn("请务必人工核查盘口与公告", html)
+
+    def test_strict_microcap_gate_rejects_nan_stale_future_and_separates_business_rejections(self):
+        """严格模式拒绝 NaN/inf/越界/过期/未来快照，并与已核验业务拒绝（停牌/稀释/反拆/宽价差）清晰分离。"""
+        from datetime import timedelta
+        from scanner.data_quality import DataQualityGate
+        from scanner.profiles.microcap_experimental import MicrocapExperimentalProfile
+        from scanner.profiles.standard_equity import StandardEquityProfile
+        from scanner.universe_classifier import UniverseClassifier
+        from tests.fixtures.market_data.generators import make_ohlcv_df, trading_dates_ending_at
+
+        ref_now = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        gate = MicrocapEligibilityGate(advisory_mode=False, max_snapshot_age_hours=24.0)
+
+        def _base_valid(**overrides) -> MicrocapRiskSnapshot:
+            kwargs = dict(
+                symbol="PNNY",
+                bid_ask_spread_pct=0.8,
+                free_float=2_000_000.0,
+                has_recent_dilution=False,
+                has_recent_reverse_split=False,
+                is_halted=False,
+                upcoming_event=False,
+                observed_at=ref_now - timedelta(hours=1),
+                source="verified_feed",
+            )
+            kwargs.update(overrides)
+            return MicrocapRiskSnapshot(**kwargs)
+
+        # 1. 完整、新鲜且合规 -> 通过
+        ok, reasons = gate.evaluate_symbol("PNNY", _base_valid(), reference_time=ref_now)
+        self.assertTrue(ok)
+        self.assertEqual(reasons, ())
+
+        # 2. 数据异常（NaN、inf、负价差、零流通股、缺失/陈旧/未来时间）-> FAIL_CLOSED:*
+        invalid_cases = [
+            _base_valid(bid_ask_spread_pct=float("nan")),
+            _base_valid(bid_ask_spread_pct=float("inf")),
+            _base_valid(bid_ask_spread_pct=-0.5),
+            _base_valid(free_float=0.0),
+            _base_valid(free_float=float("nan")),
+            _base_valid(observed_at=None),
+            _base_valid(observed_at=datetime(2025, 1, 1, 0, 0, tzinfo=timezone.utc)),
+            _base_valid(observed_at=ref_now + timedelta(hours=2)),
+        ]
+        for snap in invalid_cases:
+            ok_i, r_i = gate.evaluate_symbol("PNNY", snap, reference_time=ref_now)
+            self.assertFalse(ok_i, f"Expected FAIL_CLOSED for {snap}")
+            self.assertTrue(any(r.startswith("FAIL_CLOSED:") for r in r_i), f"Got {r_i}")
+
+        # 3. 已核验业务拒绝（非 FAIL_CLOSED）
+        business_cases = [
+            (_base_valid(is_halted=True), "HALTED"),
+            (_base_valid(has_recent_dilution=True), "RECENT_DILUTION"),
+            (_base_valid(has_recent_reverse_split=True), "RECENT_REVERSE_SPLIT"),
+            (_base_valid(upcoming_event=True), "UPCOMING_HIGH_RISK_EVENT"),
+            (_base_valid(bid_ask_spread_pct=4.5), "WIDE_SPREAD"),
+            (_base_valid(free_float=100_000.0), "TINY_FLOAT"),
+        ]
+        for snap, expected_code in business_cases:
+            ok_b, r_b = gate.evaluate_symbol("PNNY", snap, reference_time=ref_now)
+            self.assertFalse(ok_b)
+            self.assertFalse(any(r.startswith("FAIL_CLOSED:") for r in r_b))
+            self.assertTrue(any(expected_code in r for r in r_b))
+
+        # 4. 边界价/额标的互斥分流：$0.20/$2/$5 与 $200K/$2M
+        as_of = date(2026, 12, 14)
+        dates = trading_dates_ending_at(as_of, 5)
+        boundary_dfs = {
+            "AT_020": make_ohlcv_df(dates, [0.20] * 5, volumes=[1_200_000.0] * 5),  # DV=240k -> microcap
+            "AT_200": make_ohlcv_df(dates, [2.00] * 5, volumes=[150_000.0] * 5),  # DV=300k -> microcap
+            "AT_500_HI": make_ohlcv_df(dates, [5.00] * 5, volumes=[500_000.0] * 5),  # DV=2.5M -> standard
+            "BELOW_200K": make_ohlcv_df(dates, [1.00] * 5, volumes=[100_000.0] * 5),  # DV=100k -> rejected
+        }
+        snap_a = DataQualityGate().validate_batch(
+            boundary_dfs, list(boundary_dfs.keys()), as_of, "auto_adjusted"
+        )
+        cls_res = UniverseClassifier(
+            standard_profile=StandardEquityProfile(STANDARD_EQUITY_CONFIG),
+            microcap_profile=MicrocapExperimentalProfile(
+                replace(MICROCAP_EXPERIMENTAL_CONFIG, enabled=True)
+            ),
+        ).classify(snap_a)
+        self.assertEqual(set(cls_res.standard_symbols) & set(cls_res.microcap_symbols), set())
+        self.assertIn("AT_500_HI", cls_res.standard_symbols)
+        self.assertIn("AT_020", cls_res.microcap_symbols)
+        self.assertIn("AT_200", cls_res.microcap_symbols)
+        self.assertIn("BELOW_200K", cls_res.rejected)
 
 
 if __name__ == "__main__":

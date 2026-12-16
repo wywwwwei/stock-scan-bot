@@ -10,7 +10,12 @@ from scanner.config.universe_profiles import (
     STANDARD_EQUITY_CONFIG,
     UniverseProfileConfig,
 )
-from scanner.data_contract import AdjustmentMode, DataError
+from scanner.data_contract import (
+    AdjustmentMode,
+    DataError,
+    SnapshotStatus,
+    StageCoverage,
+)
 from scanner.data_quality import DataQualityGate
 from scanner.datasource import YahooFinanceDataSource
 from scanner.fundamentals import FundamentalsProvider
@@ -25,6 +30,7 @@ from scanner.models.run_manifest import RequestBudget, RunManifest
 from scanner.prefilter_datasource import YahooBatchPrefilterDataSource
 from scanner.profiles.microcap_experimental import MicrocapExperimentalProfile
 from scanner.profiles.standard_equity import StandardEquityProfile
+from scanner.providers.event_data import EventCalendarProvider
 from scanner.providers.microcap_risk_data import MicrocapRiskDataProvider
 from scanner.ranking import CandidateScore
 from scanner.run_data_context import RunDataContext
@@ -61,6 +67,9 @@ class ScanRunReport:
     common_partial: bool = False
     common_errors: Tuple[DataError, ...] = field(default_factory=tuple)
     microcap_advisory_mode: bool = False
+    common_status: SnapshotStatus = "complete"
+    common_coverage: Optional[StageCoverage] = None
+    intraday_triggers_evaluated: bool = False
 
     @property
     def standard_candidates(self) -> Tuple[CandidateScore, ...]:
@@ -71,12 +80,36 @@ class ScanRunReport:
         return self.microcap_result.candidates if self.microcap_result else ()
 
     @property
+    def is_failed(self) -> bool:
+        return (
+            self.common_status == "failed"
+            or self.standard_result.status == "failed"
+        )
+
+    @property
     def is_partial(self) -> bool:
         return (
-            self.common_partial
+            self.is_failed
+            or self.common_partial
+            or self.common_status != "complete"
             or self.standard_result.partial
-            or (self.microcap_result.partial if self.microcap_result else False)
+            or self.standard_result.status != "complete"
+            or (
+                self.microcap_result is not None
+                and (
+                    self.microcap_result.partial
+                    or self.microcap_result.status != "complete"
+                )
+            )
         )
+
+    @property
+    def run_status(self) -> SnapshotStatus:
+        if self.is_failed:
+            return "failed"
+        if self.is_partial:
+            return "partial"
+        return "complete"
 
 
 class ScanOrchestrator:
@@ -98,6 +131,7 @@ class ScanOrchestrator:
         microcap_strategies: Sequence[StrategyPlugin] = (),
         prefilter_datasource: Optional[YahooBatchPrefilterDataSource] = None,
         fundamentals_provider: Optional[FundamentalsProvider] = None,
+        event_provider: Optional[EventCalendarProvider] = None,
         microcap_risk_provider: Optional[MicrocapRiskDataProvider] = None,
         session_resolver: Optional[CompletedSessionResolver] = None,
         quality_gate: Optional[DataQualityGate] = None,
@@ -109,6 +143,9 @@ class ScanOrchestrator:
         batch_size: int = 40,
         timeout_sec: float = 30.0,
         skip_market_regime: bool = False,
+        min_breadth_sample_size: int = 50,
+        min_breadth_coverage: float = 0.70,
+        enable_cross_family_bonus: bool = True,
     ) -> None:
         self.datasource = datasource
         self.standard_strategies = tuple(standard_strategies)
@@ -120,6 +157,7 @@ class ScanOrchestrator:
         self.fundamentals_provider = fundamentals_provider or FundamentalsProvider(
             budget=budget or datasource.budget
         )
+        self.event_provider = event_provider
         self.microcap_risk_provider = microcap_risk_provider or MicrocapRiskDataProvider(
             budget=budget or datasource.budget
         )
@@ -133,6 +171,9 @@ class ScanOrchestrator:
         self.batch_size = batch_size
         self.timeout_sec = timeout_sec
         self.skip_market_regime = skip_market_regime
+        self.min_breadth_sample_size = min_breadth_sample_size
+        self.min_breadth_coverage = min_breadth_coverage
+        self.enable_cross_family_bonus = enable_cross_family_bonus
 
     def run(
         self,
@@ -143,8 +184,23 @@ class ScanOrchestrator:
         market_regime_override: Optional[MarketRegimeResult] = None,
     ) -> ScanRunReport:
         t_start = time.perf_counter()
+        clock = getattr(self.datasource, "_clock", time.monotonic)
+        now_mono = clock()
+        if self.budget.max_total_duration_seconds <= 0:
+            run_deadline: Optional[float] = now_mono
+        else:
+            run_deadline = now_mono + self.budget.max_total_duration_seconds
+
+        def _stage_deadline() -> Optional[float]:
+            cur = clock()
+            if self.budget.max_stage_duration_seconds <= 0:
+                return cur
+            stage_dl = cur + self.budget.max_stage_duration_seconds
+            return min(run_deadline, stage_dl) if run_deadline is not None else stage_dl
+
         obs = observed_at or datetime.now(tz=timezone.utc)
         resolution = self.session_resolver.resolve(observed_at=obs, requested_mode=mode)
+        is_custom_watchlist = bool(target_stocks)
 
         enabled_profiles: List[ProfileId] = []
         active_strat_versions: List[str] = []
@@ -215,6 +271,15 @@ class ScanOrchestrator:
                 errors=(),
                 partial=True,
                 partial_reasons=("EMPTY_UNIVERSE",),
+                status="failed",
+                coverage=StageCoverage(
+                    stage="universe",
+                    expected=0,
+                    valid=0,
+                    data_failed=0,
+                    budget_unprocessed=0,
+                ),
+                effective_market_context=market_context,
             )
             return ScanRunReport(
                 manifest=manifest,
@@ -226,6 +291,14 @@ class ScanOrchestrator:
                 metrics=metrics,
                 strategy_metadata=strategy_metadata,
                 common_partial=True,
+                common_status="failed",
+                common_coverage=StageCoverage(
+                    stage="universe",
+                    expected=0,
+                    valid=0,
+                    data_failed=0,
+                    budget_unprocessed=0,
+                ),
                 common_errors=(
                     DataError(
                         symbol="*",
@@ -244,6 +317,7 @@ class ScanOrchestrator:
             universe_symbols,
             as_of_session=manifest.as_of_session,
             quality_gate=self.quality_gate,
+            run_deadline=_stage_deadline(),
         )
         run_context.put_stage_a_bars(stage_a_snapshot.bars)
         run_context.record_errors(list(stage_a_snapshot.errors))
@@ -264,6 +338,37 @@ class ScanOrchestrator:
         metrics.common_stage_pass_count["microcap_profile"] = len(classification.microcap_symbols)
         metrics.common_stage_pass_count["rejected"] = len(classification.rejected)
 
+        # 若 Stage A 对非空预期股票池未能产出任何有效行情，直接上报 FAILED，绝不伪装正常零命中
+        if stage_a_snapshot.status == "failed":
+            failed_std = ProfileExecutionResult(
+                profile_id=STANDARD_EQUITY_PROFILE,
+                candidates=(),
+                all_matched_decisions=(),
+                gated_out_decisions=(),
+                errors=stage_a_snapshot.errors,
+                partial=True,
+                partial_reasons=("STAGE_A_FAILED",),
+                status="failed",
+                coverage=stage_a_snapshot.coverage,
+                effective_market_context=market_context,
+            )
+            metrics.record_common_latency("total_run", (time.perf_counter() - t_start) * 1000.0)
+            return ScanRunReport(
+                manifest=manifest,
+                market_regime=market_regime,
+                market_context=market_context,
+                classification=classification,
+                standard_result=failed_std,
+                microcap_result=None,
+                metrics=metrics,
+                strategy_metadata=strategy_metadata,
+                common_partial=True,
+                common_status="failed",
+                common_coverage=stage_a_snapshot.coverage,
+                common_errors=stage_a_snapshot.errors,
+                microcap_advisory_mode=self.microcap_profile_config.advisory_mode,
+            )
+
         # 5. Standard Equity Staged Pipeline
         std_pipeline = StagedProfilePipeline(
             profile_id=STANDARD_EQUITY_PROFILE,
@@ -273,26 +378,29 @@ class ScanOrchestrator:
             run_context=run_context,
             metrics=metrics,
             fundamentals_provider=self.fundamentals_provider,
+            event_provider=self.event_provider,
             max_workers=self.max_workers,
             batch_size=self.batch_size,
             timeout_sec=self.timeout_sec,
             max_per_family=self.standard_profile_config.max_per_family,
             top_n=self.standard_profile_config.max_candidates_top_n,
+            min_breadth_sample_size=self.min_breadth_sample_size,
+            min_breadth_coverage=self.min_breadth_coverage,
+            enable_cross_family_bonus=self.enable_cross_family_bonus,
         )
         standard_result = std_pipeline.run(
             classification.standard_symbols,
             manifest=manifest,
             market_context=market_context,
+            is_custom_watchlist=is_custom_watchlist,
+            run_deadline=run_deadline,
         )
 
-        # 回填计算出的市场宽度到展示用 market_regime 与 market_context
-        if market_regime is not None and standard_result.breadth_above_ma50_pct is not None:
-            market_regime.breadth_above_ma20_pct = standard_result.breadth_above_ma20_pct
-            market_regime.breadth_above_ma50_pct = standard_result.breadth_above_ma50_pct
-            market_context = market_regime.to_market_context(
-                breadth_above_ma20_pct=standard_result.breadth_above_ma20_pct,
-                breadth_above_ma50_pct=standard_result.breadth_above_ma50_pct,
-            )
+        # 同步下游唯一权威 effective_market_context 到 market_regime（确保 HTML / Text / AI / 策略门禁完全一致）
+        if standard_result.effective_market_context is not None:
+            market_context = standard_result.effective_market_context
+        if market_regime is not None and market_context is not None:
+            market_regime = market_regime.with_effective_context(market_context)
 
         # 6. Microcap Experimental Staged Pipeline（仅在显式开启时执行）
         microcap_result: Optional[ProfileExecutionResult] = None
@@ -316,6 +424,8 @@ class ScanOrchestrator:
                 classification.microcap_symbols,
                 manifest=manifest,
                 market_context=None,  # 仙股使用独立风险门禁，不共用正常股 Regime 阈值
+                is_custom_watchlist=is_custom_watchlist,
+                run_deadline=run_deadline,
             )
 
         metrics.record_common_latency("total_run", (time.perf_counter() - t_start) * 1000.0)
@@ -330,6 +440,9 @@ class ScanOrchestrator:
             metrics=metrics,
             strategy_metadata=strategy_metadata,
             common_partial=stage_a_snapshot.partial,
+            common_status=stage_a_snapshot.status,
+            common_coverage=stage_a_snapshot.coverage,
             common_errors=stage_a_snapshot.errors,
             microcap_advisory_mode=self.microcap_profile_config.advisory_mode,
+            intraday_triggers_evaluated=False,
         )

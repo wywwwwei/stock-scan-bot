@@ -26,20 +26,29 @@ MICROCAP_DISALLOWED_FEATURES: frozenset[str] = frozenset(
 _FIELD_BY_VALUE: Dict[str, FieldKey] = {fk.value: fk for fk in FieldKey}
 
 
+from scanner.session_calendar import normalize_bar_date
+
+
 def compute_relative_strength_features(
     df: pd.DataFrame,
     market_context: Optional[MarketContext],
-) -> Dict[str, Optional[float]]:
+) -> Dict[str, Any]:
     """
     计算 60/120/250 日相对基准（QQQ/SPY）超额收益与综合相对强度评分。
+    严格区分“基准收益为 0.0”与“基准缺失/窗口不对齐（unavailable）”：缺基准时绝不退化为绝对动量。
     """
-    result: Dict[str, Optional[float]] = {
+    result: Dict[str, Any] = {
         FieldKey.RS_60D.value: None,
         FieldKey.RS_120D.value: None,
         FieldKey.RS_250D.value: None,
         FieldKey.REL_STRENGTH_SCORE.value: None,
+        "rs_status": "unavailable",
+        "rs_benchmark_source": market_context.benchmark_source if market_context else "unavailable",
+        "rs_windows_used": (),
     }
     if df is None or df.empty or FieldKey.CLOSE.value not in df.columns:
+        return result
+    if market_context is None or not market_context.benchmark_returns:
         return result
 
     closes = df[FieldKey.CLOSE.value].astype(float)
@@ -48,30 +57,43 @@ def compute_relative_strength_features(
     if np.isnan(last_close) or last_close <= 0:
         return result
 
-    bench = market_context.benchmark_returns if market_context else {}
+    bench = market_context.benchmark_returns
+    bench_dates = getattr(market_context, "benchmark_window_dates", {}) or {}
+    bar_dates = [normalize_bar_date(idx) for idx in df.index] if bench_dates else []
 
     weighted_parts = []
     weights = []
+    windows_used = []
     for window, key, w in (
         (60, FieldKey.RS_60D.value, 0.45),
         (120, FieldKey.RS_120D.value, 0.35),
         (250, FieldKey.RS_250D.value, 0.20),
     ):
+        w_label = f"{window}d"
+        if w_label not in bench or bench[w_label] is None:
+            continue
         if n > window:
+            # 若基准提供了起止交易日，核验个股窗口起止日完全对齐
+            if w_label in bench_dates and bar_dates:
+                b_start, b_end = bench_dates[w_label]
+                if bar_dates[-window - 1] != b_start or bar_dates[-1] != b_end:
+                    continue
             base = float(closes.iloc[-window - 1])
             if not np.isnan(base) and base > 0:
                 stock_ret = (last_close - base) / base
-                bench_ret = float(bench.get(f"{window}d", 0.0))
+                bench_ret = float(bench[w_label])
                 excess = stock_ret - bench_ret
                 result[key] = round(excess, 4)
                 weighted_parts.append(excess * w)
                 weights.append(w)
+                windows_used.append(w_label)
 
     if weights:
         composite = sum(weighted_parts) / sum(weights)
-        # 映射到 0 ~ 100 左右的直觉分值（50 为与基准持平）
         rs_score = max(0.0, min(100.0, 50.0 + composite * 100.0))
         result[FieldKey.REL_STRENGTH_SCORE.value] = round(rs_score, 2)
+        result["rs_status"] = "available"
+        result["rs_windows_used"] = tuple(windows_used)
 
     return result
 

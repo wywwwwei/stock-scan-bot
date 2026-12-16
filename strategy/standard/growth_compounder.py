@@ -92,15 +92,18 @@ class QualityGrowthTrendStrategy(BaseStrategy):
         if float(avg_dv_20) < self.min_avg_dollar_vol:
             return False, "LOW_LIQUIDITY", {}
 
-        # Stage 2 趋势结构（次新股无 MA200 时走 MA20 > MA50 分支，不伪造 MA200）
+        # Stage 2 趋势结构（仅当长历史已核验且确属次新股时走 MA20 > MA50 分支，绝不将长数据缺失伪装为次新）
         if today_close <= float(today_ma50):
             return False, "BELOW_MA50", {}
 
+        long_history_verified = context.features.get("long_history_verified", True)
         has_ma200 = (len(bars) >= 200) and (today_ma200 is not None) and (not pd.isna(today_ma200))
         if has_ma200:
             if float(today_ma50) < float(today_ma200):
                 return False, "MA50_BELOW_MA200", {}
         else:
+            if long_history_verified is False:
+                return False, "LONG_HISTORY_UNVERIFIED", {}
             if float(today_ma20) < float(today_ma50):
                 return False, "YOUNG_STOCK_MA20_BELOW_MA50", {}
 
@@ -173,26 +176,58 @@ class QualityGrowthTrendStrategy(BaseStrategy):
         if fund is None:
             return self._reject(context, ["MISSING_FUNDAMENTALS"], history_quality=history_quality)
 
-        # 基本面门禁
+        # 基本面门禁（区分字段缺失与已知未达标，绝不将缺失值伪造为 0）
+        if fund.market_cap is None:
+            return self._reject(context, ["MISSING_FUNDAMENTAL_FIELD:market_cap"], history_quality=history_quality)
         if fund.market_cap < self.min_market_cap:
             return self._reject(context, ["MARKET_CAP_TOO_SMALL"], history_quality=history_quality)
+
+        if fund.rev_growth is None:
+            return self._reject(context, ["MISSING_FUNDAMENTAL_FIELD:rev_growth"], history_quality=history_quality)
         if fund.rev_growth < self.min_rev_growth:
             return self._reject(context, ["LOW_REV_GROWTH"], history_quality=history_quality)
-        if fund.roe < self.min_roe and fund.eps_growth < self.min_eps_growth:
+
+        roe_ok = fund.roe is not None and fund.roe >= self.min_roe
+        eps_ok = fund.eps_growth is not None and fund.eps_growth >= self.min_eps_growth
+        if not (roe_ok or eps_ok):
+            if fund.roe is None or fund.eps_growth is None:
+                missing_pair = [
+                    name
+                    for name, val in (("roe", fund.roe), ("eps_growth", fund.eps_growth))
+                    if val is None
+                ]
+                return self._reject(
+                    context,
+                    [f"MISSING_FUNDAMENTAL_FIELD:{','.join(missing_pair)}"],
+                    history_quality=history_quality,
+                )
             return self._reject(context, ["LOW_ROE_AND_EPS_GROWTH"], history_quality=history_quality)
+
+        if fund.op_margin is None:
+            return self._reject(context, ["MISSING_FUNDAMENTAL_FIELD:op_margin"], history_quality=history_quality)
         if fund.op_margin < self.min_op_margin:
             return self._reject(context, ["LOW_OP_MARGIN"], history_quality=history_quality)
+
+        if fund.fcf is None:
+            return self._reject(context, ["MISSING_FUNDAMENTAL_FIELD:fcf"], history_quality=history_quality)
         if fund.fcf <= 0:
             return self._reject(context, ["NON_POSITIVE_FCF"], history_quality=history_quality)
 
         # 评分拆解（确定性）
+        eps_for_score = fund.eps_growth if fund.eps_growth is not None else 0.0
+        roe_for_score = fund.roe if fund.roe is not None else 0.0
         growth_score = (
             min(fund.rev_growth * 100.0, 100.0) * 0.25
-            + min(max(fund.eps_growth, 0.0) * 100.0, 100.0) * 0.15
-            + min(max(fund.roe, 0.0) * 100.0, 80.0) * 0.20
+            + min(max(eps_for_score, 0.0) * 100.0, 100.0) * 0.15
+            + min(max(roe_for_score, 0.0) * 100.0, 80.0) * 0.20
             + min(max(fund.op_margin, 0.0) * 100.0, 60.0) * 0.10
         )
         rs_raw = context.features.get(FieldKey.REL_STRENGTH_SCORE.value)
+        rs_status = str(
+            context.features.get(
+                "rs_status", "available" if rs_raw is not None else "unavailable"
+            )
+        )
         rs_score = float(rs_raw) * 0.20 if rs_raw is not None else 10.0
         trend_score = (1.0 - stats["dist_from_high"]) * 15.0
         total_score = round(min(100.0, growth_score + rs_score + trend_score), 2)
@@ -227,12 +262,22 @@ class QualityGrowthTrendStrategy(BaseStrategy):
             "Stage 2 放量突破" if setup_or_reason == "stage2_breakout" else "MA50 缩量企稳回踩"
         )
 
+        roe_ev = (
+            Evidence("roe", round(fund.roe, 4), f"{fund.roe*100:.1f}%")
+            if fund.roe is not None
+            else Evidence("roe", "N/A", "missing (passed via EPS growth)")
+        )
         evidence = (
             Evidence("setup_type", setup_or_reason, setup_label),
             Evidence("history_quality", history_quality, f"bars={len(context.bars)}"),
             Evidence("rev_growth", round(fund.rev_growth, 4), f"{fund.rev_growth*100:+.1f}%"),
-            Evidence("roe", round(fund.roe, 4), f"{fund.roe*100:.1f}%"),
+            roe_ev,
             Evidence("ma50", round(stats["ma50"], 2), f"Close > MA50 ({stats['ma50']:.2f})"),
+            Evidence(
+                "rel_strength_status",
+                rs_status,
+                f"RS={round(float(rs_raw), 1)}" if rs_raw is not None else "benchmark unavailable",
+            ),
             Evidence("atr14", round(atr, 3), stop_basis),
         )
 
@@ -265,7 +310,7 @@ class QualityGrowthTrendStrategy(BaseStrategy):
                 "Setup": setup_label,
                 "Score": f"{total_score:.1f}",
                 "Rev Growth": f"{fund.rev_growth * 100:+.1f}%",
-                "ROE": f"{fund.roe * 100:.1f}%",
+                "ROE": f"{fund.roe * 100:.1f}%" if fund.roe is not None else "N/A",
                 "Market Cap": cap_str,
                 "History": history_quality,
             },

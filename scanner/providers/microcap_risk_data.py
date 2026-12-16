@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import threading
 import time
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from scanner.data_contract import DataError
 from scanner.models.run_manifest import RequestBudget
@@ -23,8 +23,16 @@ class MicrocapRiskDataProvider:
         max_calls_per_sec: int = 2,
         budget: Optional[RequestBudget] = None,
         offline_snapshots: Optional[Dict[str, MicrocapRiskSnapshot]] = None,
+        monotonic_clock: Optional[Callable[[], float]] = None,
+        sleeper: Optional[Callable[[float], None]] = None,
     ) -> None:
-        self._limiter = RateLimiter(1, 1.0 / max(1, max_calls_per_sec))
+        self._clock = monotonic_clock or time.monotonic
+        self._limiter = RateLimiter(
+            1,
+            1.0 / max(1, max_calls_per_sec),
+            monotonic_clock=self._clock,
+            sleeper=sleeper,
+        )
         self.budget = budget or RequestBudget()
         self.stats = RequestStats()
         self._lock = threading.Lock()
@@ -44,6 +52,8 @@ class MicrocapRiskDataProvider:
     def fetch_risk_snapshots(
         self,
         symbols: Iterable[str],
+        *,
+        deadline: Optional[float] = None,
     ) -> Tuple[Dict[str, MicrocapRiskSnapshot], List[DataError], bool]:
         """
         为显式启用的 microcap-experimental 候选获取强制风险数据。
@@ -61,6 +71,18 @@ class MicrocapRiskDataProvider:
                     results[sym] = cached
                     continue
 
+            if deadline is not None and self._clock() >= deadline:
+                partial = True
+                errors.append(
+                    DataError(
+                        symbol=sym,
+                        stage="microcap_risk",
+                        code="STAGE_DURATION_BUDGET_EXHAUSTED",
+                        message="Microcap risk fetch skipped due to duration deadline",
+                    )
+                )
+                continue
+
             if not self._consume_budget():
                 partial = True
                 errors.append(
@@ -74,7 +96,18 @@ class MicrocapRiskDataProvider:
                 continue
 
             t0 = time.perf_counter()
-            self._limiter.acquire()
+            acquired, _ = self._limiter.acquire_before(deadline=deadline)
+            if not acquired:
+                partial = True
+                errors.append(
+                    DataError(
+                        symbol=sym,
+                        stage="microcap_risk",
+                        code="STAGE_DURATION_BUDGET_EXHAUSTED",
+                        message="Microcap risk rate-limiter wait exceeded duration deadline",
+                    )
+                )
+                continue
             t1 = time.perf_counter()
 
             # 在未接入专业微盘公司行动/盘口供应商时，显式返回缺失字段快照，确保 Fail Closed

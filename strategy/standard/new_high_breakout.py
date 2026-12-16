@@ -69,6 +69,13 @@ class MomentumBreakoutStrategy(BaseStrategy):
         history_quality = (
             "full" if len(bars) >= self.manifest.preferred_history_days else "partial"
         )
+        long_history_verified = context.features.get("long_history_verified", True)
+        if len(bars) < self.manifest.preferred_history_days and long_history_verified is False:
+            return self._reject(
+                context,
+                ["LONG_HISTORY_UNVERIFIED"],
+                history_quality="partial",
+            )
 
         last = bars.last_row()
         prev = bars.row(-2)
@@ -125,6 +132,11 @@ class MomentumBreakoutStrategy(BaseStrategy):
         # 统一评分：涨幅动能 + 量能扩张特征 + 相对强度
         vol_score = volume_expansion_score(vol_ratio)
         rs_raw = context.features.get(FieldKey.REL_STRENGTH_SCORE.value)
+        rs_status = str(
+            context.features.get(
+                "rs_status", "available" if rs_raw is not None else "unavailable"
+            )
+        )
         rs_score = float(rs_raw) * 0.35 if rs_raw is not None else 17.5
         mom_score = min(35.0, change_pct * 4.0)
         total_score = round(min(100.0, vol_score + rs_score + mom_score), 2)
@@ -145,6 +157,11 @@ class MomentumBreakoutStrategy(BaseStrategy):
             Evidence("prior_high_pivot", round(past_max_high, 2), f"Close {today_close:.2f} > {past_max_close:.2f}"),
             Evidence("vol_ratio_50d", round(vol_ratio, 2), f"DollarVol=${today_dv:,.0f}"),
             Evidence("change_pct", round(change_pct, 2), f"+{change_pct:.2f}%"),
+            Evidence(
+                "rel_strength_status",
+                rs_status,
+                f"RS={round(float(rs_raw), 1)}" if rs_raw is not None else "benchmark unavailable",
+            ),
             Evidence("atr14", round(atr_val, 3), stop_basis),
         )
 

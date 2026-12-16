@@ -20,6 +20,8 @@ from scanner.config.scan import (
     MAX_BATCH_CONCURRENCY,
     MICROCAP_ADVISORY_MODE,
     MICROCAP_EXPERIMENTAL_STRATEGIES,
+    MIN_BREADTH_COVERAGE_RATIO,
+    MIN_BREADTH_SAMPLE_SIZE,
     PREFILTER_BATCH_SIZE,
     SCAN_MAX_WORKERS,
     STANDARD_STRATEGIES,
@@ -36,6 +38,7 @@ from scanner.fundamentals import FundamentalsProvider
 from scanner.notifier import EmailNotifier
 from scanner.orchestrator import ScanOrchestrator, ScanRunReport
 from scanner.prefilter_datasource import YahooBatchPrefilterDataSource
+from scanner.providers.event_data import EventCalendarProvider
 from scanner.providers.microcap_risk_data import MicrocapRiskDataProvider
 
 
@@ -59,6 +62,10 @@ def create_orchestrator() -> ScanOrchestrator:
         max_calls_per_sec=2,
         budget=budget,
     )
+    event_provider = EventCalendarProvider(
+        max_calls_per_sec=2,
+        budget=budget,
+    )
     microcap_risk_provider = MicrocapRiskDataProvider(
         max_calls_per_sec=2,
         budget=budget,
@@ -76,6 +83,7 @@ def create_orchestrator() -> ScanOrchestrator:
         microcap_strategies=MICROCAP_EXPERIMENTAL_STRATEGIES,
         prefilter_datasource=prefilter_ds,
         fundamentals_provider=fundamentals_provider,
+        event_provider=event_provider,
         microcap_risk_provider=microcap_risk_provider,
         standard_profile_config=STANDARD_EQUITY_CONFIG,
         microcap_profile_config=microcap_cfg,
@@ -83,6 +91,8 @@ def create_orchestrator() -> ScanOrchestrator:
         max_workers=SCAN_MAX_WORKERS,
         batch_size=HISTORY_BATCH_SIZE,
         timeout_sec=HISTORY_TIMEOUT_SEC,
+        min_breadth_sample_size=MIN_BREADTH_SAMPLE_SIZE,
+        min_breadth_coverage=MIN_BREADTH_COVERAGE_RATIO,
     )
 
 
@@ -109,7 +119,9 @@ def run_application() -> Optional[ScanRunReport]:
     ai_advice = generate_ai_advice(
         report.standard_candidates,
         market_regime=report.market_regime,
+        market_context=report.market_context,
         is_partial=report.is_partial,
+        run_status=report.run_status,
     )
 
     text_output = format_report_text(report, ai_advice=ai_advice)
@@ -121,7 +133,12 @@ def run_application() -> Optional[ScanRunReport]:
             print("[WARN] 邮件未配置完整，跳过发送")
             return report
 
-        subject_prefix = "⚠️ [Partial] " if report.is_partial else "📈 "
+        if report.is_failed:
+            subject_prefix = "❌ [Failed] "
+        elif report.is_partial:
+            subject_prefix = "⚠️ [Partial] "
+        else:
+            subject_prefix = "📈 "
         subject = f"{subject_prefix}美股盘后扫描结果 ({report.manifest.as_of_session})"
 
         notifier = EmailNotifier(

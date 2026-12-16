@@ -1,13 +1,15 @@
 import random
 import threading
 import time
+from typing import Callable, Optional, Tuple
 
 
 class RateLimiter:
     """
     线程安全的自适应速率限制器：
     - 支持固定令牌窗口限流；
-    - 收到 429 / timeout 时动态扩大限流间隔（降速），连续成功后缓慢恢复。
+    - 收到 429 / timeout 时动态扩大限流间隔（降速），连续成功后缓慢恢复；
+    - 支持单调时钟 deadline 传播，到点立即中止等待。
     """
 
     def __init__(
@@ -15,32 +17,50 @@ class RateLimiter:
         max_calls: int,
         period: float,
         max_backoff_multiplier: float = 8.0,
+        monotonic_clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] = time.sleep,
     ):
         self.max_calls = max(1, int(max_calls))
         self.base_period = float(period)
         self.period = float(period)
         self.max_backoff_multiplier = max_backoff_multiplier
+        self._clock = monotonic_clock or time.monotonic
+        self._sleep = sleeper or time.sleep
         self.lock = threading.Lock()
         self.calls: list[float] = []
         self._consecutive_successes: int = 0
         self.rate_limit_events: int = 0
 
-    def acquire(self) -> float:
+    def acquire_before(self, deadline: Optional[float] = None) -> Tuple[bool, float]:
         """
-        获取一次调用许可，返回实际等待秒数。
+        在不超过单调时钟 deadline 的前提下获取一次调用许可，返回 (是否成功, 实际等待秒数)。
         """
         waited = 0.0
         with self.lock:
-            now = time.time()
+            now = self._clock()
+            if deadline is not None and now >= deadline:
+                return False, 0.0
             self.calls = [t for t in self.calls if now - t < self.period]
 
             if len(self.calls) >= self.max_calls:
                 sleep_time = self.period - (now - self.calls[0])
                 if sleep_time > 0:
-                    time.sleep(sleep_time)
+                    if deadline is not None and now + sleep_time >= deadline:
+                        return False, 0.0
+                    self._sleep(sleep_time)
                     waited = sleep_time
+                    now = self._clock()
+                    if deadline is not None and now >= deadline:
+                        return False, waited
 
-            self.calls.append(time.time())
+            self.calls.append(self._clock())
+        return True, waited
+
+    def acquire(self) -> float:
+        """
+        获取一次调用许可，返回实际等待秒数。
+        """
+        _, waited = self.acquire_before(deadline=None)
         return waited
 
     def on_rate_limit(self) -> float:

@@ -34,6 +34,8 @@ class CandidateScore:
     evidence: Tuple[Evidence, ...] = field(default_factory=tuple)
     reasons: Tuple[str, ...] = field(default_factory=tuple)
     sector: str = "Unknown"
+    event_status: str = "not_required"
+    event_note: str = ""
 
 
 class CandidateRanker:
@@ -51,11 +53,13 @@ class CandidateRanker:
         max_per_family: int = 5,
         max_per_sector: Optional[int] = 4,
         top_n: int = 15,
+        enable_cross_family_bonus: bool = True,
     ) -> None:
         self.profile_id: ProfileId = profile_id
         self.max_per_family = max_per_family
         self.max_per_sector = max_per_sector
         self.top_n = top_n
+        self.enable_cross_family_bonus = enable_cross_family_bonus
 
     def rank(
         self,
@@ -92,10 +96,14 @@ class CandidateRanker:
             )
             primary = sym_decisions[0]
 
-            # 统计独立策略族数量（同一族不重复加分）
+            # 统计独立策略族数量（同一族不重复加分，可通过配置关闭跨族加分用于对比实验）
             unique_families = tuple(dict.fromkeys(d.family for d in sym_decisions))
             unique_strats = tuple(dict.fromkeys(d.strategy_id for d in sym_decisions))
-            orthogonal_bonus = min(10.0, max(0, len(unique_families) - 1) * 5.0)
+            orthogonal_bonus = (
+                min(10.0, max(0, len(unique_families) - 1) * 5.0)
+                if self.enable_cross_family_bonus
+                else 0.0
+            )
             combined_score = round(min(100.0, primary.total_score + orthogonal_bonus), 2)
 
             reasons = tuple(
@@ -106,6 +114,19 @@ class CandidateRanker:
             all_evidence: List[Evidence] = []
             for d in sym_decisions:
                 all_evidence.extend(d.evidence)
+
+            # 汇总事件验证状态：若任一决策为 unknown，则标记为待核验；否则优先 checked_clear
+            event_statuses = [d.event_status for d in sym_decisions if d.event_status != "not_required"]
+            if "upcoming" in event_statuses:
+                agg_event_status = "upcoming"
+            elif "unknown" in event_statuses:
+                agg_event_status = "unknown"
+            elif "checked_clear" in event_statuses:
+                agg_event_status = "checked_clear"
+            else:
+                agg_event_status = "not_required"
+            event_notes = [d.event_note for d in sym_decisions if d.event_note]
+            agg_event_note = "; ".join(dict.fromkeys(event_notes))
 
             sector = (sectors_by_symbol.get(sym, "Unknown") if sectors_by_symbol else "Unknown") or "Unknown"
 
@@ -132,6 +153,8 @@ class CandidateRanker:
                     evidence=tuple(all_evidence),
                     reasons=reasons,
                     sector=sector,
+                    event_status=agg_event_status,
+                    event_note=agg_event_note,
                 )
             )
 

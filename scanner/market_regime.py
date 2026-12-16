@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 import re
 from typing import Dict, Iterable, Optional, Tuple
@@ -7,7 +7,7 @@ import pandas as pd
 
 from scanner.indicators import compute_wilder_rsi
 from scanner.models.market_context import MarketContext, RegimeId
-from scanner.session_calendar import trim_to_completed_session
+from scanner.session_calendar import normalize_bar_date, trim_to_completed_session
 
 
 REGIME_LABELS_CN: Dict[str, str] = {
@@ -45,6 +45,10 @@ def format_conflict_reason_cn(reason: str) -> str:
         "MISSING_QQQ_FALLBACK_TO_SPY": "缺少 QQQ 数据，回退至 SPY 评估",
         "MISSING_SPY_FALLBACK_TO_QQQ": "缺少 SPY 数据，回退至 QQQ 评估",
         "MISSING_BOTH_QQQ_AND_SPY": "缺少 QQQ 与 SPY 行情数据",
+        "STALE_QQQ_FALLBACK_TO_SPY": "QQQ 行情滞后于目标交易日，回退至 SPY 评估",
+        "STALE_SPY_FALLBACK_TO_QQQ": "SPY 行情滞后于目标交易日，回退至 QQQ 评估",
+        "STALE_BOTH_QQQ_AND_SPY": "QQQ 与 SPY 行情均滞后于目标交易日，无法确认大盘状态",
+        "BENCHMARK_WINDOW_MISMATCH": "QQQ 与 SPY 相对强度窗口起止日不一致",
     }
     return mapping.get(reason, reason)
 
@@ -79,6 +83,8 @@ class IndexSnapshot:
     return_60d: Optional[float] = None
     return_120d: Optional[float] = None
     return_250d: Optional[float] = None
+    as_of_date: Optional[date] = None
+    window_start_dates: Dict[str, date] = field(default_factory=dict)
 
 
 @dataclass
@@ -95,6 +101,11 @@ class MarketRegimeResult:
     breadth_above_ma50_pct: Optional[float] = None
     macro_narrative: str = ""
     as_of_session: Optional[date] = None
+    raw_index_regime_id: Optional[RegimeId] = None
+    raw_index_regime_name: Optional[str] = None
+    breadth_sample_size: int = 0
+    breadth_is_watchlist_only: bool = False
+    benchmark_source: str = "QQQ+SPY"
     qqq: Optional[IndexSnapshot] = None
     spy: Optional[IndexSnapshot] = None
     gold: Optional[IndexSnapshot] = None
@@ -113,49 +124,150 @@ class MarketRegimeResult:
         self,
         breadth_above_ma20_pct: Optional[float] = None,
         breadth_above_ma50_pct: Optional[float] = None,
+        *,
+        above_ma20_count: Optional[int] = None,
+        valid_ma20_count: Optional[int] = None,
+        above_ma50_count: Optional[int] = None,
+        valid_ma50_count: Optional[int] = None,
+        expected_breadth_count: Optional[int] = None,
+        min_breadth_sample_size: int = 50,
+        min_breadth_coverage: float = 0.70,
+        is_custom_watchlist: bool = False,
     ) -> MarketContext:
-        b20 = breadth_above_ma20_pct if breadth_above_ma20_pct is not None else self.breadth_above_ma20_pct
-        b50 = breadth_above_ma50_pct if breadth_above_ma50_pct is not None else self.breadth_above_ma50_pct
+        b20_ratio: Optional[float] = None
+        b50_ratio: Optional[float] = None
+        b20_pct: Optional[float] = None
+        b50_pct: Optional[float] = None
+        sample_size = 0
+        coverage_ratio: Optional[float] = None
 
-        # 用等权 QQQ/SPY 区间收益构建基准相对强度参照
+        if valid_ma20_count is not None:
+            if valid_ma20_count > 0 and above_ma20_count is not None:
+                b20_ratio = above_ma20_count / valid_ma20_count
+                b20_pct = round(b20_ratio * 100.0, 1)
+        elif breadth_above_ma20_pct is not None:
+            b20_pct = breadth_above_ma20_pct
+            b20_ratio = breadth_above_ma20_pct / 100.0
+        elif self.breadth_above_ma20_pct is not None:
+            b20_pct = self.breadth_above_ma20_pct
+            b20_ratio = self.breadth_above_ma20_pct / 100.0
+
+        if valid_ma50_count is not None:
+            sample_size = valid_ma50_count
+            if expected_breadth_count is not None and expected_breadth_count > 0:
+                coverage_ratio = valid_ma50_count / expected_breadth_count
+            if valid_ma50_count > 0 and above_ma50_count is not None:
+                b50_ratio = above_ma50_count / valid_ma50_count
+                b50_pct = round(b50_ratio * 100.0, 1)
+        elif breadth_above_ma50_pct is not None:
+            b50_pct = breadth_above_ma50_pct
+            b50_ratio = breadth_above_ma50_pct / 100.0
+            sample_size = min_breadth_sample_size
+            coverage_ratio = 1.0
+        elif self.breadth_above_ma50_pct is not None:
+            b50_pct = self.breadth_above_ma50_pct
+            b50_ratio = self.breadth_above_ma50_pct / 100.0
+            sample_size = self.breadth_sample_size or min_breadth_sample_size
+            coverage_ratio = 1.0
+
         bench_returns: Dict[str, float] = {}
-        for label, attr in (("60d", "return_60d"), ("120d", "return_120d"), ("250d", "return_250d")):
-            vals = [
-                getattr(s, attr)
-                for s in (self.qqq, self.spy)
-                if s is not None and getattr(s, attr) is not None
-            ]
-            if vals:
-                bench_returns[label] = round(float(np.mean(vals)), 4)
+        bench_window_dates: Dict[str, Tuple[date, date]] = {}
+        active_snaps = [s for s in (self.qqq, self.spy) if s is not None]
+        if len(active_snaps) == 2:
+            bench_source = "QQQ+SPY"
+        elif len(active_snaps) == 1:
+            bench_source = active_snaps[0].symbol
+        else:
+            bench_source = "unavailable"
 
+        conflicts = list(self.conflict_reasons)
+        for label, attr in (("60d", "return_60d"), ("120d", "return_120d"), ("250d", "return_250d")):
+            eligible = [s for s in active_snaps if getattr(s, attr) is not None]
+            if not eligible:
+                continue
+            start_dates = {
+                s.window_start_dates.get(label)
+                for s in eligible
+                if label in s.window_start_dates
+            }
+            end_dates = {s.as_of_date for s in eligible if s.as_of_date is not None}
+            if len(start_dates) > 1 or len(end_dates) > 1:
+                if "BENCHMARK_WINDOW_MISMATCH" not in conflicts:
+                    conflicts.append("BENCHMARK_WINDOW_MISMATCH")
+                continue
+            vals = [float(getattr(s, attr)) for s in eligible]
+            bench_returns[label] = round(float(np.mean(vals)), 4)
+            if len(start_dates) == 1 and len(end_dates) == 1:
+                bench_window_dates[label] = (next(iter(start_dates)), next(iter(end_dates)))
+
+        raw_id = self.raw_index_regime_id or self.regime_id
+        raw_name = self.raw_index_regime_name or _REGIME_PRESENTATION[raw_id][0]
         regime_id = self.regime_id
         confidence = self.confidence
-        conflicts = list(self.conflict_reasons)
 
-        # 若提供市场宽度数据，纳入综合置信度与冲突校验
-        if b50 is not None:
-            if regime_id == "bull_attack" and b50 < 40.0:
-                conflicts.append(f"INDEX_BREADTH_DIVERGENCE:breadth_above_ma50={b50:.1f}%")
+        breadth_representative = (
+            not is_custom_watchlist
+            and b50_ratio is not None
+            and sample_size >= min_breadth_sample_size
+            and (coverage_ratio is None or coverage_ratio >= min_breadth_coverage)
+        )
+
+        if breadth_representative and b50_ratio is not None:
+            if regime_id == "bull_attack" and b50_ratio < 0.40:
+                conflicts.append(f"INDEX_BREADTH_DIVERGENCE:breadth_above_ma50={b50_ratio * 100.0:.1f}%")
                 confidence = round(max(0.35, confidence - 0.25), 2)
                 regime_id = "pullback_accumulation"
-            elif regime_id == "pullback_accumulation" and b50 < 25.0:
-                conflicts.append(f"WEAK_MARKET_BREADTH:breadth_above_ma50={b50:.1f}%")
+            elif regime_id == "pullback_accumulation" and b50_ratio < 0.25:
+                conflicts.append(f"WEAK_MARKET_BREADTH:breadth_above_ma50={b50_ratio * 100.0:.1f}%")
                 regime_id = "bear_defensive"
+
+        effective_name = _REGIME_PRESENTATION[regime_id][0]
 
         return MarketContext(
             as_of_session=self.as_of_session,
             regime_id=regime_id,
-            regime_name=self.regime_name,
+            regime_name=effective_name,
             confidence=confidence,
-            conflict_reasons=tuple(conflicts),
-            breadth_above_ma20_pct=b20,
-            breadth_above_ma50_pct=b50,
+            conflict_reasons=tuple(dict.fromkeys(conflicts)),
+            breadth_above_ma20_pct=b20_pct,
+            breadth_above_ma50_pct=b50_pct,
             benchmark_returns=bench_returns,
+            benchmark_window_dates=bench_window_dates,
+            benchmark_source=bench_source,
             qqq_above_ma20=self.qqq.is_above_ma20 if self.qqq else None,
             qqq_above_ma50=self.qqq.is_above_ma50 if self.qqq else None,
             spy_above_ma20=self.spy.is_above_ma20 if self.spy else None,
             spy_above_ma50=self.spy.is_above_ma50 if self.spy else None,
             raw_regime=self,
+            raw_index_regime_id=raw_id,
+            raw_index_regime_name=raw_name,
+            breadth_above_ma20_ratio=b20_ratio,
+            breadth_above_ma50_ratio=b50_ratio,
+            breadth_sample_size=sample_size,
+            breadth_coverage_ratio=coverage_ratio,
+            breadth_is_watchlist_only=is_custom_watchlist,
+        )
+
+    def with_effective_context(self, ctx: MarketContext) -> "MarketRegimeResult":
+        """用最终生效的 MarketContext 同步展示名称、徽章、温度与指引，保证下游零口径分裂。"""
+        eff_name, eff_badge, eff_temp, eff_color, eff_guidance = _REGIME_PRESENTATION[ctx.regime_id]
+        return replace(
+            self,
+            regime_id=ctx.regime_id,
+            regime_name=eff_name,
+            regime_badge=eff_badge,
+            temperature=eff_temp,
+            bias_color=eff_color,
+            tactical_guidance=eff_guidance,
+            confidence=ctx.confidence,
+            conflict_reasons=ctx.conflict_reasons,
+            breadth_above_ma20_pct=ctx.breadth_above_ma20_pct,
+            breadth_above_ma50_pct=ctx.breadth_above_ma50_pct,
+            raw_index_regime_id=ctx.raw_index_regime_id or self.raw_index_regime_id or self.regime_id,
+            raw_index_regime_name=ctx.raw_index_regime_name or self.raw_index_regime_name or self.regime_name,
+            breadth_sample_size=ctx.breadth_sample_size,
+            breadth_is_watchlist_only=ctx.breadth_is_watchlist_only,
+            benchmark_source=ctx.benchmark_source,
         )
 
     def to_text(self) -> str:
@@ -326,17 +438,27 @@ def _calc_snapshot(
     name: str = "",
     unit: str = "",
     as_of_session: Optional[date] = None,
+    require_exact_session: bool = False,
 ) -> Optional[IndexSnapshot]:
     if df is None or df.empty or "Close" not in df.columns:
         return None
 
-    working = df
+    working = df.copy()
     if as_of_session is not None:
         working, _ = trim_to_completed_session(working, as_of_session)
 
-    valid_df = working.dropna(subset=["Close"])
-    valid_df = valid_df[valid_df["Close"] > 0]
+    if working.empty:
+        return None
+
+    close_raw = pd.to_numeric(working["Close"], errors="coerce")
+    valid_mask = np.isfinite(close_raw.to_numpy(dtype=float)) & (close_raw.to_numpy(dtype=float) > 0)
+    valid_df = working.loc[valid_mask].copy()
     if len(valid_df) < 20:
+        return None
+
+    dates = [normalize_bar_date(idx) for idx in valid_df.index]
+    last_date = dates[-1]
+    if require_exact_session and as_of_session is not None and last_date != as_of_session:
         return None
 
     close = valid_df["Close"].astype(float)
@@ -361,17 +483,23 @@ def _calc_snapshot(
     dist_ma20 = (today_close - ma20) / ma20 * 100.0
     dist_ma50 = (today_close - ma50) / ma50 * 100.0
 
-    # 统一复用 Wilder RSI 计算
     rsi_series = compute_wilder_rsi(close, period=14)
     rsi14_val = rsi_series.iloc[-1]
     rsi14 = float(rsi14_val) if pd.notna(rsi14_val) else 50.0
 
-    def _window_return(w: int) -> Optional[float]:
+    win_starts: Dict[str, date] = {}
+
+    def _window_return(w: int, lbl: str) -> Optional[float]:
         if len(close) > w:
             base = float(close.iloc[-w - 1])
             if base > 0 and not np.isnan(base):
+                win_starts[lbl] = dates[-w - 1]
                 return round((today_close - base) / base, 4)
         return None
+
+    r60 = _window_return(60, "60d")
+    r120 = _window_return(120, "120d")
+    r250 = _window_return(250, "250d")
 
     return IndexSnapshot(
         symbol=symbol,
@@ -387,9 +515,11 @@ def _calc_snapshot(
         is_above_ma50=(today_close > ma50),
         name=name,
         unit=unit,
-        return_60d=_window_return(60),
-        return_120d=_window_return(120),
-        return_250d=_window_return(250),
+        return_60d=r60,
+        return_120d=r120,
+        return_250d=r250,
+        as_of_date=last_date,
+        window_start_dates=win_starts,
     )
 
 
@@ -497,21 +627,21 @@ _REGIME_PRESENTATION: Dict[RegimeId, Tuple[str, str, str, str, str]] = {
         "⚠️ 超买预警",
         "88°C (偏热谨慎)",
         "#f59e0b",
-        "主要指数短期偏离均线较远或 RSI 偏高，对追高型突破提高门槛，优先关注缩量回踩与质量成长标的。",
+        "主要指数短期偏离均线较远或 RSI 偏高，门禁已屏蔽 TTM 挤压释放，放行成长、强势突破、回踩与背离标的。",
     ),
     "pullback_accumulation": (
         "震荡回踩蓄力期",
         "🛡️ 分化蓄力",
         "48°C (中性分化)",
         "#3b82f6",
-        "指数处于均线震荡或 QQQ/SPY 分化区间，以高流动性趋势回踩、波动率收缩与超跌背离标的为主，控制单票风险。",
+        "指数处于均线震荡或 QQQ/SPY 分化区间，门禁已屏蔽追高突破与 TTM 挤压，以质量成长、趋势回踩与超跌背离标的为主。",
     ),
     "bear_defensive": (
         "弱势破位防守期",
         "❄️ 弱势防守",
         "25°C (防御区)",
         "#ef4444",
-        "主要指数跌破 50 日均线且动能偏弱，策略门禁已自动关闭突破/趋势进攻策略，仅保留高流动性超跌均值回归观察。",
+        "主要指数跌破 50 日均线且动能偏弱，策略门禁已自动屏蔽进攻与趋势策略，仅保留高流动性 MACD 水下底背离观察。",
     ),
     "unknown": (
         "大盘数据未就绪",
@@ -559,10 +689,28 @@ def detect_market_regime(
                 except Exception:
                     pass
 
-    qqq_snap = _calc_snapshot("QQQ", histories.get("QQQ"), name="纳指 100", as_of_session=as_of_session)
-    spy_snap = _calc_snapshot("SPY", histories.get("SPY"), name="标普 500", as_of_session=as_of_session)
+    # 基准指数必须与目标交易日严格同日对齐，滞后快照不可进入大盘定调
+    require_exact = as_of_session is not None
+    qqq_raw = histories.get("QQQ")
+    spy_raw = histories.get("SPY")
+    qqq_snap = _calc_snapshot(
+        "QQQ",
+        qqq_raw,
+        name="纳指 100",
+        as_of_session=as_of_session,
+        require_exact_session=require_exact,
+    )
+    spy_snap = _calc_snapshot(
+        "SPY",
+        spy_raw,
+        name="标普 500",
+        as_of_session=as_of_session,
+        require_exact_session=require_exact,
+    )
+    qqq_was_stale = qqq_snap is None and qqq_raw is not None and not qqq_raw.empty
+    spy_was_stale = spy_snap is None and spy_raw is not None and not spy_raw.empty
 
-    # 非美股时区大类资产不做美股日历强截断，仅取最近有效行
+    # 非美股时区大类资产不做美股日历强截断，保留各自真实最新日期
     gold_snap = _calc_snapshot("GC=F", histories.get("GC=F"), name="黄金", unit="美元/盎司")
     silver_snap = _calc_snapshot("SI=F", histories.get("SI=F"), name="白银", unit="美元/盎司")
     oil_snap = _calc_snapshot("CL=F", histories.get("CL=F"), name="WTI原油", unit="美元/桶")
@@ -576,7 +724,31 @@ def detect_market_regime(
     credit_chengtou_snap = _calc_snapshot("511220.SS", histories.get("511220.SS"), name="城投债ETF")
     credit_corp_snap = _calc_snapshot("511030.SS", histories.get("511030.SS"), name="公司债ETF")
 
-    regime_id, confidence, conflicts = _synthesize_qqq_spy_regime(qqq_snap, spy_snap)
+    regime_id, confidence, conflicts_raw = _synthesize_qqq_spy_regime(qqq_snap, spy_snap)
+    conflicts_list = list(conflicts_raw)
+    if qqq_was_stale and spy_was_stale:
+        conflicts_list = ["STALE_BOTH_QQQ_AND_SPY"]
+    elif qqq_was_stale and spy_snap is not None:
+        conflicts_list = [
+            "STALE_QQQ_FALLBACK_TO_SPY" if c == "MISSING_QQQ_FALLBACK_TO_SPY" else c
+            for c in conflicts_list
+        ]
+    elif spy_was_stale and qqq_snap is not None:
+        conflicts_list = [
+            "STALE_SPY_FALLBACK_TO_QQQ" if c == "MISSING_SPY_FALLBACK_TO_QQQ" else c
+            for c in conflicts_list
+        ]
+    conflicts = tuple(conflicts_list)
+
+    if qqq_snap and spy_snap:
+        bench_src = "QQQ+SPY"
+    elif qqq_snap:
+        bench_src = "QQQ"
+    elif spy_snap:
+        bench_src = "SPY"
+    else:
+        bench_src = "unavailable"
+
     name, badge, temp, color, guidance = _REGIME_PRESENTATION[regime_id]
     macro_narrative = _generate_macro_narrative(
         qqq=qqq_snap,
@@ -599,6 +771,9 @@ def detect_market_regime(
         conflict_reasons=conflicts,
         macro_narrative=macro_narrative,
         as_of_session=as_of_session,
+        raw_index_regime_id=regime_id,
+        raw_index_regime_name=name,
+        benchmark_source=bench_src,
         qqq=qqq_snap,
         spy=spy_snap,
         gold=gold_snap,

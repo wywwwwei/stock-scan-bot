@@ -178,6 +178,41 @@ class CompletedSessionResolver:
             cur -= timedelta(days=1)
         return cur
 
+    def next_trading_day(self, d: date) -> date:
+        cur = d + timedelta(days=1)
+        while not self.is_trading_day(cur):
+            cur += timedelta(days=1)
+        return cur
+
+    def expected_trading_sessions(self, start: date, end: date) -> Tuple[date, ...]:
+        """返回 [start, end] 闭区间内的全部 XNAS 官方交易日。"""
+        if start > end:
+            return ()
+        out = []
+        cur = start
+        while cur <= end:
+            if self.is_trading_day(cur):
+                out.append(cur)
+            cur += timedelta(days=1)
+        return tuple(out)
+
+    def trading_days_between(self, start: date, end: date) -> int:
+        """
+        返回严格在 start 之后、截至 end 的 XNAS 交易日数（含 end，若 end 为交易日）。
+        若 end < start 返回负数，若 end == start 返回 0。
+        """
+        if end == start:
+            return 0
+        if end > start:
+            cur = start + timedelta(days=1)
+            cnt = 0
+            while cur <= end:
+                if self.is_trading_day(cur):
+                    cnt += 1
+                cur += timedelta(days=1)
+            return cnt
+        return -self.trading_days_between(end, start)
+
     def resolve(
         self,
         observed_at: Optional[datetime] = None,

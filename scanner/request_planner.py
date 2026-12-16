@@ -19,6 +19,22 @@ LONG_HISTORY_FEATURES: frozenset[str] = frozenset(
 )
 
 
+def canonical_strategy_window_bars(manifest: StrategyManifest) -> int:
+    """
+    为每个策略固定独立的消费 K 线窗口长度（含预热缓冲），
+    确保同策略在不同组合并跑、或长历史阶段超时时拿到的窗口与特征完全一致。
+    """
+    if manifest.profile_id == STANDARD_EQUITY_PROFILE:
+        if manifest.preferred_history_days <= 65 and not manifest.required_features.intersection(
+            LONG_HISTORY_FEATURES
+        ):
+            return 65
+        return min(265, manifest.preferred_history_days + 15)
+    if manifest.preferred_history_days <= 35:
+        return 35
+    return min(75, manifest.preferred_history_days + 5)
+
+
 @dataclass(frozen=True)
 class ProfileRequestPlan:
     """
@@ -116,7 +132,7 @@ class RequestPlanner:
             else:
                 short_ids.append(m.strategy_id)
 
-        # Stage B 基础门禁与短周期策略所需特征（剥离 MA200 等超长窗口特征）
+        # Stage B 基础门禁与短周期策略所需特征（剥离 MA200 等超长窗口特征，但保留 ADV50/VOL_RATIO_50 供突破前置门禁）
         stage_b_features = frozenset(
             f for f in all_features if f not in LONG_HISTORY_FEATURES
         ) | frozenset(
@@ -131,6 +147,8 @@ class RequestPlanner:
                 FieldKey.MA50.value,
                 FieldKey.ATR14.value,
                 FieldKey.AVG_DOLLAR_VOL_20.value,
+                FieldKey.AVG_DOLLAR_VOL_50.value,
+                FieldKey.VOL_RATIO_50.value,
             }
         )
 
@@ -139,7 +157,15 @@ class RequestPlanner:
             needs_fundamentals = False
             fund_ids = []
             stage_b_features = frozenset(
-                f for f in stage_b_features if f not in LONG_HISTORY_FEATURES and f != FieldKey.MA50.value
+                f
+                for f in stage_b_features
+                if f not in LONG_HISTORY_FEATURES
+                and f
+                not in (
+                    FieldKey.MA50.value,
+                    FieldKey.AVG_DOLLAR_VOL_50.value,
+                    FieldKey.VOL_RATIO_50.value,
+                )
             )
 
         stage_b_days = min(base_b_days, max(max_preferred + 10, 35))

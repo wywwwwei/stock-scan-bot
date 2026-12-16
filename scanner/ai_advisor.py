@@ -336,7 +336,9 @@ def format_context_for_ai(
     candidates: Sequence[CandidateScore],
     market_regime: Optional[Any] = None,
     *,
+    market_context: Optional[Any] = None,
     is_partial: bool = False,
+    run_status: str = "complete",
 ) -> str:
     """
     构建确定性的 AI 上下文：
@@ -346,39 +348,64 @@ def format_context_for_ai(
     """
     lines: List[str] = []
 
-    if is_partial:
+    if run_status == "failed":
+        lines.append("【❌ 扫描状态提示】：本轮扫描为 FAILED（未能获取有效标的日线），请勿将其解释为正常 0 命中。")
+        lines.append("")
+    elif is_partial or run_status == "partial":
         lines.append("【⚠️ 扫描完整性提示】：本轮扫描为 PARTIAL（不完整扫描），存在预算耗尽或数据源缺口。")
         lines.append("")
 
     lines.append("【一、美股大盘宏观感知数据】")
-    if market_regime is not None:
-        lines.append(
-            f"- 市场环境评级: {getattr(market_regime, 'regime_name', '未知')} "
-            f"（置信度={getattr(market_regime, 'confidence', 1.0):.0%}）"
+    if market_context is not None or market_regime is not None:
+        eff_name = (
+            getattr(market_context, "regime_name", "")
+            if market_context is not None
+            else ""
+        ) or (getattr(market_regime, "regime_name", "未知") if market_regime is not None else "未知")
+        eff_conf = (
+            getattr(market_context, "confidence", 1.0)
+            if market_context is not None
+            else getattr(market_regime, "confidence", 1.0)
         )
-        conflicts = getattr(market_regime, "conflict_reasons", ())
+        lines.append(f"- 有效市场环境评级: {eff_name} （规则置信度={eff_conf:.0%}）")
+        if market_context is not None:
+            raw_id = getattr(market_context, "raw_index_regime_id", None)
+            raw_name = getattr(market_context, "raw_index_regime_name", None)
+            if raw_id and raw_id != getattr(market_context, "regime_id", None) and raw_name:
+                lines.append(f"- 原始指数判定（降级前）: {raw_name}")
+        conflicts = (
+            getattr(market_context, "conflict_reasons", ())
+            if market_context is not None
+            else getattr(market_regime, "conflict_reasons", ())
+        )
         if conflicts:
             lines.append(f"- 指数/宽度分歧: {format_conflict_reasons_cn(conflicts)}")
-        b50 = getattr(market_regime, "breadth_above_ma50_pct", None)
+        b50 = (
+            getattr(market_context, "breadth_above_ma50_pct", None)
+            if market_context is not None
+            else getattr(market_regime, "breadth_above_ma50_pct", None)
+        )
         if b50 is not None:
             lines.append(f"- 市场宽度 (站上 MA50 比例): {b50:.1f}%")
-        qqq = getattr(market_regime, "qqq", None)
+        qqq = getattr(market_regime, "qqq", None) if market_regime is not None else None
         if qqq:
+            q_date = f", 行情日: {qqq.as_of_date}" if getattr(qqq, "as_of_date", None) else ""
             lines.append(
                 f"- 纳指 QQQ: 收盘 ${qqq.close:.2f} ({qqq.change_1d_pct:+.2f}%), "
-                f"距MA20: {qqq.dist_ma20_pct:+.2f}%, RSI14: {qqq.rsi14:.1f}"
+                f"距MA20: {qqq.dist_ma20_pct:+.2f}%, RSI14: {qqq.rsi14:.1f}{q_date}"
             )
-        spy = getattr(market_regime, "spy", None)
+        spy = getattr(market_regime, "spy", None) if market_regime is not None else None
         if spy:
+            s_date = f", 行情日: {spy.as_of_date}" if getattr(spy, "as_of_date", None) else ""
             lines.append(
                 f"- 标普 SPY: 收盘 ${spy.close:.2f} ({spy.change_1d_pct:+.2f}%), "
-                f"距MA20: {spy.dist_ma20_pct:+.2f}%, RSI14: {spy.rsi14:.1f}"
+                f"距MA20: {spy.dist_ma20_pct:+.2f}%, RSI14: {spy.rsi14:.1f}{s_date}"
             )
     else:
         lines.append("- 未提供大盘宏观感知数据（数据不足）")
 
     lines.append("")
-    lines.append("【二、跨资产 ETF/期货价格快照（注：仅含价格/涨跌/RSI，不含国债收益率曲线）】")
+    lines.append("【二、跨资产 ETF/期货价格快照（注：仅含价格/涨跌/RSI，不含国债收益率曲线；各资产单独标注行情日期）】")
     if market_regime is not None:
         macro_assets = [
             ("黄金 (GC=F)", "$", getattr(market_regime, "gold", None)),
@@ -397,9 +424,14 @@ def format_context_for_ai(
         for label, cur, snap in macro_assets:
             if snap is not None:
                 found_any = True
+                snap_date = (
+                    f", 日期: {snap.as_of_date}"
+                    if getattr(snap, "as_of_date", None) is not None
+                    else ""
+                )
                 lines.append(
                     f"- {label}: {cur}{snap.close:,.2f} (1d: {snap.change_1d_pct:+.2f}%, "
-                    f"5d: {snap.change_5d_pct:+.2f}%, RSI14: {snap.rsi14:.1f}, 距MA20: {snap.dist_ma20_pct:+.2f}%)"
+                    f"5d: {snap.change_5d_pct:+.2f}%, RSI14: {snap.rsi14:.1f}, 距MA20: {snap.dist_ma20_pct:+.2f}%{snap_date})"
                 )
         if not found_any:
             lines.append("- 跨资产行情数据不足")
@@ -419,6 +451,11 @@ def format_context_for_ai(
             strat_cn = _AI_STRATEGY_LABELS.get(cand.primary_strategy_id, cand.primary_strategy_id)
             setup_cn = _AI_SETUP_LABELS.get(cand.primary_setup_type, cand.primary_setup_type)
             hist_cn = "完整" if cand.history_quality == "full" else "部分（次新股）"
+            ev_status_cn = ""
+            if cand.event_status == "unknown":
+                ev_status_cn = " | 财报事件=待人工核验"
+            elif cand.event_status == "checked_clear":
+                ev_status_cn = " | 财报事件=已核验窗外"
             ev_parts = []
             for e in cand.evidence[:4]:
                 ev_label = _AI_EVIDENCE_LABELS.get(e.name, e.name)
@@ -434,7 +471,7 @@ def format_context_for_ai(
                 f"策略={strat_cn}（{setup_cn}） | "
                 f"参考入场=${cand.entry_reference:.2f}, 结构失效位=${cand.invalidation_level:.2f}, "
                 f"初始止损=${cand.initial_stop:.2f} | "
-                f"历史数据={hist_cn} | 依据: {ev_txt}"
+                f"历史数据={hist_cn}{ev_status_cn} | 依据: {ev_txt}"
             )
 
     return "\n".join(lines)
@@ -444,7 +481,9 @@ def generate_ai_advice(
     candidates: Sequence[CandidateScore],
     market_regime: Optional[Any] = None,
     *,
+    market_context: Optional[Any] = None,
     is_partial: bool = False,
+    run_status: str = "complete",
 ) -> Optional[AIAdvisorResult]:
     """
     调用 DeepSeek API 对已确定性排序的 Standard Equity 候选进行解释。
@@ -460,7 +499,9 @@ def generate_ai_advice(
     context_text = format_context_for_ai(
         candidates,
         market_regime=market_regime,
+        market_context=market_context,
         is_partial=is_partial,
+        run_status=run_status,
     )
     system_prompt = build_system_prompt()
 

@@ -264,7 +264,14 @@ class FixtureDataSource(YahooFinanceDataSource):
         timeout_batch_indices: Optional[Set[int]] = None,
         rate_limit_batch_indices: Optional[Set[int]] = None,
         fallback_wrong_adjustment: bool = False,
+        monotonic_clock=None,
+        sleeper=None,
     ) -> None:
+        kwargs = {}
+        if monotonic_clock is not None:
+            kwargs["monotonic_clock"] = monotonic_clock
+        if sleeper is not None:
+            kwargs["sleeper"] = sleeper
         super().__init__(
             max_calls_per_sec=1000,
             adjustment_mode=adjustment_mode,
@@ -272,6 +279,7 @@ class FixtureDataSource(YahooFinanceDataSource):
             budget=budget or RequestBudget(),
             max_batch_concurrency=2,
             enable_sleep_on_backoff=False,
+            **kwargs,
         )
         self.data_map = data_map
         self.fail_symbols = set(fail_symbols or set())
@@ -288,7 +296,10 @@ class FixtureDataSource(YahooFinanceDataSource):
         *,
         is_benchmark: bool = False,
         is_fallback: bool = False,
+        deadline: Optional[float] = None,
     ) -> pd.DataFrame:
+        if self._is_past_deadline(deadline):
+            return pd.DataFrame()
         self.call_log.append(("single", (ticker,), days))
         if is_fallback and not self._consume_fallback_budget():
             return pd.DataFrame()
@@ -318,7 +329,10 @@ class FixtureDataSource(YahooFinanceDataSource):
         timeout_sec: float,
         *,
         is_benchmark: bool = False,
+        deadline: Optional[float] = None,
     ) -> Tuple[Dict[str, pd.DataFrame], Optional[Exception]]:
+        if self._is_past_deadline(deadline):
+            return {}, TimeoutError("Deadline exceeded")
         self._batch_call_counter += 1
         call_idx = self._batch_call_counter
         self.call_log.append(("batch", tuple(tickers), days))

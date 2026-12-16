@@ -6,6 +6,7 @@ import pandas as pd
 
 
 AdjustmentMode = Literal["raw", "auto_adjusted"]
+SnapshotStatus = Literal["complete", "partial", "failed"]
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,35 @@ class DataError:
     stage: str
     code: str
     message: str
+    bar_date: Optional[date] = None
+    field: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class StageCoverage:
+    """
+    单阶段数据覆盖对账：expected == valid + data_failed + budget_unprocessed。
+    """
+
+    stage: str
+    expected: int
+    valid: int
+    data_failed: int
+    budget_unprocessed: int
+    business_rejected: int = 0
+    passed: int = 0
+
+    @property
+    def reconciled(self) -> bool:
+        return self.expected == (self.valid + self.data_failed + self.budget_unprocessed)
+
+    @property
+    def status(self) -> SnapshotStatus:
+        if self.expected > 0 and self.valid == 0:
+            return "failed"
+        if self.valid < self.expected:
+            return "partial"
+        return "complete"
 
 
 class ReadOnlyBarView:
@@ -173,3 +203,5 @@ class MarketDataSnapshot:
     bars: Mapping[str, ReadOnlyBarView] = field(default_factory=dict)
     errors: Tuple[DataError, ...] = field(default_factory=tuple)
     stale_symbols: Tuple[str, ...] = field(default_factory=tuple)
+    status: SnapshotStatus = "complete"
+    coverage: Optional[StageCoverage] = None

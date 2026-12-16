@@ -275,6 +275,86 @@ class TestPipelineOfflineBenchmark(unittest.TestCase):
         self.assertEqual(codes.count("FUNDAMENTAL_AUTH_OR_EMPTY"), 3)
         self.assertEqual(codes.count("FUNDAMENTAL_PROVIDER_UNAVAILABLE"), 5)
 
+    def test_zero_duration_budget_dispatches_zero_requests_and_stage_deadline_isolates_events(self):
+        """单调时钟时限为 0 秒时零行情请求并标记失败；事件源超时不抹掉已完成正常股结果。"""
+        from scanner.market_regime import MarketRegimeResult
+        from scanner.providers.event_data import EventCalendarProvider
+        from strategy.standard.ttm_squeeze import VolatilityExpansionStrategy
+
+        as_of = date(2026, 12, 14)
+        obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        now = [1000.0]
+
+        def _fake_clock() -> float:
+            return now[0]
+
+        def _fake_sleep(sec: float) -> None:
+            now[0] += sec
+
+        data = {f"Z{i}": make_squeeze_fixture(as_of, n_days=65) for i in range(4)}
+
+        # 1. 全程/阶段时限为 0 秒 -> 0 次行情请求，状态为 failed
+        zero_budget = RequestBudget(
+            max_batch_requests=50,
+            max_fallback_requests=10,
+            max_stage_duration_seconds=0.0,
+            max_total_duration_seconds=0.0,
+        )
+        ds_zero = FixtureDataSource(
+            data,
+            budget=zero_budget,
+            monotonic_clock=_fake_clock,
+            sleeper=_fake_sleep,
+        )
+        rep_zero = ScanOrchestrator(
+            datasource=ds_zero,
+            standard_strategies=[VolatilityExpansionStrategy()],
+            budget=zero_budget,
+            skip_market_regime=True,
+        ).run(target_stocks=list(data.keys()), observed_at=obs, mode="eod")
+
+        self.assertEqual(ds_zero.call_log, [])
+        self.assertEqual(ds_zero.stats.total_calls, 0)
+        self.assertEqual(rep_zero.run_status, "failed")
+        self.assertTrue(rep_zero.is_partial)
+
+        # 2. 正常股行情与策略完成后，事件源耗尽预算/超时不抹掉已完成正常股候选，仅标记待核验
+        bull = MarketRegimeResult(
+            regime_id="bull_attack",
+            regime_name="顺风多头进攻期",
+            regime_badge="🚀 多头进攻",
+            temperature="72°C",
+            bias_color="#10b981",
+            tactical_guidance="Bull",
+            confidence=0.95,
+            as_of_session=as_of,
+        )
+        ev_zero_budget = EventCalendarProvider(
+            budget=RequestBudget(max_event_requests=0),
+            monotonic_clock=_fake_clock,
+            sleeper=_fake_sleep,
+        )
+        ds_ok = FixtureDataSource(
+            {"SQZ1": make_squeeze_fixture(as_of, n_days=65)},
+            monotonic_clock=_fake_clock,
+            sleeper=_fake_sleep,
+        )
+        rep_ev_fail = ScanOrchestrator(
+            datasource=ds_ok,
+            standard_strategies=[VolatilityExpansionStrategy()],
+            event_provider=ev_zero_budget,
+            skip_market_regime=True,
+        ).run(
+            target_stocks=["SQZ1"],
+            observed_at=obs,
+            mode="eod",
+            market_regime_override=bull,
+        )
+        self.assertEqual([c.symbol for c in rep_ev_fail.standard_candidates], ["SQZ1"])
+        self.assertEqual(rep_ev_fail.standard_candidates[0].event_status, "unknown")
+        self.assertTrue(rep_ev_fail.is_partial)
+        self.assertIn("EVENTS_PARTIAL", rep_ev_fail.standard_result.partial_reasons)
+
 
 if __name__ == "__main__":
     unittest.main()

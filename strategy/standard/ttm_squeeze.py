@@ -128,6 +128,11 @@ class VolatilityExpansionStrategy(BaseStrategy):
 
         vol_score = volume_expansion_score(vol_ratio)
         rs_raw = context.features.get(FieldKey.REL_STRENGTH_SCORE.value)
+        rs_status = str(
+            context.features.get(
+                "rs_status", "available" if rs_raw is not None else "unavailable"
+            )
+        )
         rs_score = float(rs_raw) * 0.30 if rs_raw is not None else 15.0
         buildup_score = min(25.0, squeeze_count * 3.0)
         mom_score = min(20.0, change_pct * 3.0)
@@ -146,6 +151,11 @@ class VolatilityExpansionStrategy(BaseStrategy):
             Evidence("squeeze_days_10d", squeeze_count, f"{squeeze_count}/10 days squeezed"),
             Evidence("squeeze_momentum", round(float(mom), 4), f"slope={float(slope):+.4f}"),
             Evidence("vol_ratio_20", round(vol_ratio, 2), f"Change +{change_pct:.2f}%"),
+            Evidence(
+                "rel_strength_status",
+                rs_status,
+                f"RS={round(float(rs_raw), 1)}" if rs_raw is not None else "benchmark unavailable",
+            ),
             Evidence("atr14", round(atr_val, 3), stop_basis),
         )
 

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 import unittest
 from zoneinfo import ZoneInfo
 import numpy as np
@@ -395,6 +395,274 @@ class TestStrategiesAndRiskGates(unittest.TestCase):
         )
         self.assertTrue(dec_brk.matched)
         self.assertIn("0.75*ATR14", dec_brk.stop_basis)
+
+    def test_benchmark_staleness_rs_unavailable_and_breadth_boundaries(self):
+        """陈旧基准无资格；RS 缺基准与零基准状态区分；MA50 独立分母与边界值及下游口径完全一致。"""
+        from scanner.ai_advisor import format_context_for_ai
+        from scanner.feature_registry import compute_relative_strength_features
+        from scanner.formatter import format_report_html, format_report_text
+        from scanner.market_regime import IndexSnapshot, MarketRegimeResult, detect_market_regime
+        from scanner.orchestrator import ScanOrchestrator
+        from tests.fixtures.market_data.generators import FixtureDataSource, make_squeeze_fixture
+
+        as_of = date(2026, 12, 14)
+        obs = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        fresh_dates = trading_dates_ending_at(as_of, 260)
+        stale_dates = trading_dates_ending_at(date(2026, 12, 11), 260)
+        up_closes = [100.0 * (1.0 + 0.001 * i) for i in range(260)]
+
+        # 1. QQQ 陈旧、SPY 最新 -> 降级单基准使用 SPY 并标明来源
+        ds_one_stale = FixtureDataSource(
+            {
+                "QQQ": make_ohlcv_df(stale_dates, up_closes),
+                "SPY": make_ohlcv_df(fresh_dates, up_closes),
+            }
+        )
+        reg_one = detect_market_regime(ds_one_stale, as_of_session=as_of)
+        self.assertIsNone(reg_one.qqq)
+        self.assertIsNotNone(reg_one.spy)
+        self.assertEqual(reg_one.benchmark_source, "SPY")
+        self.assertIn("STALE_QQQ_FALLBACK_TO_SPY", reg_one.conflict_reasons)
+
+        # 2. 双旧 -> unknown
+        ds_both_stale = FixtureDataSource(
+            {
+                "QQQ": make_ohlcv_df(stale_dates, up_closes),
+                "SPY": make_ohlcv_df(stale_dates, up_closes),
+            }
+        )
+        reg_stale = detect_market_regime(ds_both_stale, as_of_session=as_of)
+        self.assertEqual(reg_stale.regime_id, "unknown")
+        self.assertIn("STALE_BOTH_QQQ_AND_SPY", reg_stale.conflict_reasons)
+
+        # 3. RS 缺基准返回 None + unavailable，显式零收益基准返回数值 + available
+        df_61 = make_ohlcv_df(trading_dates_ending_at(as_of, 61), [100.0 + i * (10.0 / 60.0) for i in range(61)])
+        rs_unavail = compute_relative_strength_features(df_61, market_context=None)
+        self.assertIsNone(rs_unavail[FieldKey.REL_STRENGTH_SCORE.value])
+        self.assertEqual(rs_unavail["rs_status"], "unavailable")
+
+        zero_ctx = MarketContext(
+            as_of_session=as_of,
+            regime_id="bull_attack",
+            regime_name="顺风多头进攻期",
+            confidence=0.95,
+            benchmark_returns={"60d": 0.0},
+            benchmark_window_dates={"60d": (df_61.index[0].date(), as_of)},
+        )
+        rs_zero_bench = compute_relative_strength_features(df_61, market_context=zero_ctx)
+        self.assertIsNotNone(rs_zero_bench[FieldKey.REL_STRENGTH_SCORE.value])
+        self.assertEqual(rs_zero_bench["rs_status"], "available")
+
+        # 4. 宽度独立分母、自选股隔离与 39.9%/40.0%、24.9%/25.0% 边界精度
+        base_bull = MarketRegimeResult(
+            regime_id="bull_attack",
+            regime_name="顺风多头进攻期",
+            regime_badge="🚀 多头进攻",
+            temperature="72°C",
+            bias_color="#10b981",
+            tactical_guidance="Bull",
+            confidence=0.95,
+            as_of_session=as_of,
+        )
+        # 仅 30 根自选股：valid_ma20=1, valid_ma50=0 -> 不得降级市场状态
+        ctx_watch = base_bull.to_market_context(
+            above_ma20_count=1,
+            valid_ma20_count=1,
+            above_ma50_count=0,
+            valid_ma50_count=0,
+            expected_breadth_count=1,
+            is_custom_watchlist=True,
+        )
+        self.assertEqual(ctx_watch.regime_id, "bull_attack")
+        self.assertIsNone(ctx_watch.breadth_above_ma50_pct)
+
+        # 固定 1000 只样本：399/1000 (39.9%) 降级为 pullback_accumulation，400/1000 (40.0%) 保持 bull_attack
+        ctx_399 = base_bull.to_market_context(
+            above_ma20_count=500,
+            valid_ma20_count=1000,
+            above_ma50_count=399,
+            valid_ma50_count=1000,
+            expected_breadth_count=1000,
+        )
+        ctx_400 = base_bull.to_market_context(
+            above_ma20_count=500,
+            valid_ma20_count=1000,
+            above_ma50_count=400,
+            valid_ma50_count=1000,
+            expected_breadth_count=1000,
+        )
+        self.assertEqual(ctx_399.regime_id, "pullback_accumulation")
+        self.assertEqual(ctx_399.regime_name, "震荡回踩蓄力期")
+        self.assertEqual(ctx_399.raw_index_regime_id, "bull_attack")
+        self.assertEqual(ctx_400.regime_id, "bull_attack")
+
+        # 249/1000 (24.9%) 在回踩期降级为 bear_defensive，250/1000 (25.0%) 保持 pullback_accumulation
+        base_pullback = MarketRegimeResult(
+            regime_id="pullback_accumulation",
+            regime_name="震荡回踩蓄力期",
+            regime_badge="🟡 震荡洗盘",
+            temperature="50°C",
+            bias_color="#eab308",
+            tactical_guidance="Pullback",
+            confidence=0.80,
+            as_of_session=as_of,
+        )
+        ctx_249 = base_pullback.to_market_context(
+            above_ma20_count=200,
+            valid_ma20_count=1000,
+            above_ma50_count=249,
+            valid_ma50_count=1000,
+            expected_breadth_count=1000,
+        )
+        ctx_250 = base_pullback.to_market_context(
+            above_ma20_count=200,
+            valid_ma20_count=1000,
+            above_ma50_count=250,
+            valid_ma50_count=1000,
+            expected_breadth_count=1000,
+        )
+        self.assertEqual(ctx_249.regime_id, "bear_defensive")
+        self.assertEqual(ctx_250.regime_id, "pullback_accumulation")
+
+        # 5. 下游 HTML、Text、AI 全部与有效 Regime 一致
+        synced_regime = base_bull.with_effective_context(ctx_399)
+        self.assertEqual(synced_regime.regime_id, "pullback_accumulation")
+        self.assertEqual(synced_regime.regime_name, "震荡回踩蓄力期")
+        ai_ctx = format_context_for_ai([], market_regime=synced_regime, market_context=ctx_399)
+        self.assertIn("震荡回踩蓄力期", ai_ctx)
+        self.assertIn("原始指数判定（降级前）: 顺风多头进攻期", ai_ctx)
+
+    def test_event_gate_decoupled_from_growth_and_trading_session_blackout(self):
+        """事件门禁与 Growth 开关解耦，按交易会话计数拦截，并区分 checked_clear / upcoming / unknown。"""
+        from scanner.formatter import format_report_html
+        from scanner.market_regime import MarketRegimeResult
+        from scanner.models.setup import EventSnapshot
+        from scanner.orchestrator import ScanOrchestrator
+        from scanner.providers.event_data import EventCalendarProvider
+        from tests.fixtures.market_data.generators import FixtureDataSource, make_squeeze_fixture
+
+        # 周五 2026-12-11 扫描，周一 2026-12-14 财报（自然日隔 3 天，交易日仅隔 1 天 -> 必须拦截！）
+        friday = date(2026, 12, 11)
+        monday = date(2026, 12, 14)
+        obs_fri = datetime(2026, 12, 11, 22, 0, tzinfo=timezone.utc)
+        bull = MarketRegimeResult(
+            regime_id="bull_attack",
+            regime_name="顺风多头进攻期",
+            regime_badge="🚀 多头进攻",
+            temperature="72°C",
+            bias_color="#10b981",
+            tactical_guidance="Bull",
+            confidence=0.95,
+            as_of_session=friday,
+        )
+        sqz_data = {
+            "EARN_MON": make_squeeze_fixture(friday, n_days=65),
+            "EARN_CLEAR": make_squeeze_fixture(friday, n_days=65),
+            "EARN_UNK": make_squeeze_fixture(friday, n_days=65),
+            "EARN_PRE": make_squeeze_fixture(friday, n_days=65),
+        }
+        ev_provider = EventCalendarProvider(
+            offline_snapshots={
+                "EARN_MON": EventSnapshot(
+                    symbol="EARN_MON",
+                    status="upcoming",
+                    next_earnings_date=monday,
+                    session_timing="pre_market",
+                    source="test_calendar",
+                ),
+                "EARN_CLEAR": EventSnapshot(
+                    symbol="EARN_CLEAR",
+                    status="upcoming",
+                    next_earnings_date=date(2026, 12, 30),
+                    source="test_calendar",
+                ),
+                "EARN_UNK": EventSnapshot(
+                    symbol="EARN_UNK",
+                    status="unknown",
+                    source="timeout",
+                    reason="EVENT_FETCH_FAILED",
+                ),
+                "EARN_PRE": EventSnapshot(
+                    symbol="EARN_PRE",
+                    status="upcoming",
+                    next_earnings_date=friday,
+                    session_timing="pre_market",
+                    source="test_calendar",
+                ),
+            },
+            offline_only=True,
+        )
+
+        # 不启用 Growth 策略，仅运行 VolatilityExpansionStrategy
+        rep = ScanOrchestrator(
+            datasource=FixtureDataSource(sqz_data),
+            standard_strategies=[VolatilityExpansionStrategy()],
+            event_provider=ev_provider,
+            skip_market_regime=True,
+        ).run(
+            target_stocks=list(sqz_data.keys()),
+            observed_at=obs_fri,
+            mode="eod",
+            market_regime_override=bull,
+        )
+
+        passed_syms = {c.symbol: c for c in rep.standard_candidates}
+        self.assertNotIn("EARN_MON", passed_syms)
+        gated_reasons = {d.symbol: d.rejection_reasons for d in rep.standard_result.gated_out_decisions}
+        self.assertTrue(any("EARNINGS_EVENT_BLACKOUT" in r for r in gated_reasons["EARN_MON"]))
+
+        # 窗外财报与当日盘前已发财报均记为 checked_clear；未知来源保留为 unknown 并在 HTML 提示待核验
+        self.assertEqual(passed_syms["EARN_CLEAR"].event_status, "checked_clear")
+        self.assertEqual(passed_syms["EARN_PRE"].event_status, "checked_clear")
+        self.assertEqual(passed_syms["EARN_UNK"].event_status, "unknown")
+        html = format_report_html(rep)
+        self.assertIn("待人工核验财报", html)
+
+    def test_growth_optional_fundamentals_distinguishes_missing_vs_known_fail(self):
+        """Growth 基本面区分字段缺失与真零/未达标，且 OR 规则在单项通过时允许另一项缺失。"""
+        as_of = date(2026, 12, 14)
+        df = make_breakout_fixture(as_of, n_days=220)
+        strat = QualityGrowthTrendStrategy()
+        base_ctx = self._build_ctx("GROW", df, strat, as_of)
+
+        # 1. rev_growth=None -> MISSING_FUNDAMENTAL_FIELD:rev_growth（非 LOW_REV_GROWTH）
+        snap_missing = FundamentalSnapshot(
+            symbol="GROW", market_cap=10e9, rev_growth=None, eps_growth=0.25, roe=0.20, op_margin=0.15, fcf=1e8
+        )
+        dec_miss = strat.evaluate_setup(DailyStrategyContext(**{**base_ctx.__dict__, "fundamentals": snap_missing}))
+        self.assertFalse(dec_miss.matched)
+        self.assertIn("MISSING_FUNDAMENTAL_FIELD:rev_growth", dec_miss.rejection_reasons)
+
+        # 2. rev_growth=0.0 -> LOW_REV_GROWTH
+        snap_zero = FundamentalSnapshot(
+            symbol="GROW", market_cap=10e9, rev_growth=0.0, eps_growth=0.25, roe=0.20, op_margin=0.15, fcf=1e8
+        )
+        dec_zero = strat.evaluate_setup(DailyStrategyContext(**{**base_ctx.__dict__, "fundamentals": snap_zero}))
+        self.assertFalse(dec_zero.matched)
+        self.assertIn("LOW_REV_GROWTH", dec_zero.rejection_reasons)
+
+        # 3. OR 规则：ROE 通过且 EPS 缺失 -> 允许通过
+        snap_or_pass = FundamentalSnapshot(
+            symbol="GROW", market_cap=10e9, rev_growth=0.30, eps_growth=None, roe=0.20, op_margin=0.15, fcf=1e8
+        )
+        dec_or_pass = strat.evaluate_setup(DailyStrategyContext(**{**base_ctx.__dict__, "fundamentals": snap_or_pass}))
+        self.assertTrue(dec_or_pass.matched)
+
+        # 4. OR 规则：ROE 未达标且 EPS 缺失 -> 报缺失而非业务双败
+        snap_or_unk = FundamentalSnapshot(
+            symbol="GROW", market_cap=10e9, rev_growth=0.30, eps_growth=None, roe=0.05, op_margin=0.15, fcf=1e8
+        )
+        dec_or_unk = strat.evaluate_setup(DailyStrategyContext(**{**base_ctx.__dict__, "fundamentals": snap_or_unk}))
+        self.assertFalse(dec_or_unk.matched)
+        self.assertIn("MISSING_FUNDAMENTAL_FIELD:eps_growth", dec_or_unk.rejection_reasons)
+
+        # 5. OR 规则：ROE 与 EPS 均有值且均未达标 -> LOW_ROE_AND_EPS_GROWTH
+        snap_or_fail = FundamentalSnapshot(
+            symbol="GROW", market_cap=10e9, rev_growth=0.30, eps_growth=0.05, roe=0.05, op_margin=0.15, fcf=1e8
+        )
+        dec_or_fail = strat.evaluate_setup(DailyStrategyContext(**{**base_ctx.__dict__, "fundamentals": snap_or_fail}))
+        self.assertFalse(dec_or_fail.matched)
+        self.assertIn("LOW_ROE_AND_EPS_GROWTH", dec_or_fail.rejection_reasons)
 
 
 if __name__ == "__main__":

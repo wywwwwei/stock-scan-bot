@@ -26,9 +26,8 @@ def _parse_version_tuple(ver_str: str) -> Tuple[int, ...]:
 
 
 def _needs_legacy_download_lock() -> bool:
-    """旧版 yfinance (< 1.8.0) 在并发调用 yf.download 时存在共享结果字典串台风险，需串行化顶层调用。"""
-    ver = _parse_version_tuple(getattr(yf, "__version__", "0.0.0"))
-    return ver < (1, 8, 0)
+    """始终串行化顶层 yf.download 调用，防止并发批量拉取引发跨线程结果串台或大面积 NaN。"""
+    return True
 
 
 def _classify_exception(exc: Exception) -> Tuple[bool, bool, bool]:

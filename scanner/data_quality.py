@@ -29,6 +29,28 @@ BUDGET_OR_DEADLINE_ERROR_CODES: frozenset[str] = frozenset(
 )
 
 
+def summarize_data_errors(
+    errors: Sequence[DataError],
+    sample_limit: int = 5,
+) -> Tuple[Dict[str, int], str]:
+    """
+    汇总 DataError 错误码分布与样本明细，便于日志与 Run Summary 一眼定位数据源质量问题。
+    """
+    counts: Dict[str, int] = {}
+    samples: Dict[str, List[str]] = {}
+    for err in errors:
+        code = err.code or "UNKNOWN"
+        counts[code] = counts.get(code, 0) + 1
+        bucket = samples.setdefault(code, [])
+        if len(bucket) < sample_limit and err.symbol not in bucket:
+            bucket.append(err.symbol)
+    parts = [
+        f"{code}={cnt}(样本:{','.join(samples.get(code, []))})"
+        for code, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    return counts, " | ".join(parts)
+
+
 class DataQualityGate:
     """
     所有行情进入 Profile 分流和 Feature/Strategy 之前的强制数据质量门禁。
@@ -48,11 +70,13 @@ class DataQualityGate:
         require_exact_session: bool = True,
         check_session_gaps: bool = True,
         min_complete_coverage_ratio: float = 0.98,
+        min_valid_coverage_ratio: float = 0.20,
     ) -> None:
         self.required_columns = tuple(required_columns)
         self.require_exact_session = require_exact_session
         self.check_session_gaps = check_session_gaps
         self.min_complete_coverage_ratio = min_complete_coverage_ratio
+        self.min_valid_coverage_ratio = min_valid_coverage_ratio
         self._calendar = CompletedSessionResolver()
 
     def validate_single(
@@ -360,7 +384,8 @@ class DataQualityGate:
         )
 
         coverage_status = coverage.resolve_status(
-            min_complete_coverage_ratio=self.min_complete_coverage_ratio
+            min_complete_coverage_ratio=self.min_complete_coverage_ratio,
+            min_valid_coverage_ratio=self.min_valid_coverage_ratio,
         )
         if coverage_status == "failed":
             status: SnapshotStatus = "failed"

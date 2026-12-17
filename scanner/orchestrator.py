@@ -19,7 +19,7 @@ from scanner.data_contract import (
     SnapshotStatus,
     StageCoverage,
 )
-from scanner.data_quality import DataQualityGate
+from scanner.data_quality import DataQualityGate, summarize_data_errors
 from scanner.datasource import YahooFinanceDataSource
 from scanner.fundamentals import FundamentalsProvider
 from scanner.market_regime import MarketRegimeResult, detect_market_regime
@@ -399,6 +399,10 @@ class ScanOrchestrator:
         metrics.common_request_count["stage_a_5d"] = self.datasource.stats.total_calls - before_a_calls
         metrics.common_stale_symbol_count = len(stage_a_snapshot.stale_symbols)
         metrics.common_rate_limit_count = self.datasource.stats.rate_limit_calls - before_a_429
+        if stage_a_snapshot.errors:
+            err_counts, err_summary = summarize_data_errors(stage_a_snapshot.errors)
+            metrics.common_error_counts.update(err_counts)
+            print(f"[INFO] Common Stage A 数据质量明细: {err_summary}")
         metrics.record_common_latency("stage_a", (time.perf_counter() - t_a) * 1000.0)
 
         # 4. 共同质量校验之后，互斥分流 Profile
@@ -431,10 +435,15 @@ class ScanOrchestrator:
             metrics.common_stage_pass_count["microcap_profile"] = len(classification.microcap_symbols)
             metrics.common_stage_pass_count["rejected"] = len(classification.rejected)
 
-        # 若 Stage A 对非空预期股票池未能产出任何有效行情，直接上报 FAILED，绝不伪装正常零命中
+        # 若 Stage A 对非空预期股票池未能产出有效行情（0 有效或灾难级低覆盖 < 20%），直接上报 FAILED，中止后续扫描
         if stage_a_snapshot.status == "failed":
             failed_profile_id: ProfileId = (
                 LARGE_CAP_VALUE_PROFILE if self.three_tier_mode else STANDARD_EQUITY_PROFILE
+            )
+            fail_code = (
+                "STAGE_A_LOW_COVERAGE_FAILED"
+                if len(stage_a_snapshot.bars) > 0
+                else "STAGE_A_FAILED"
             )
             failed_std = ProfileExecutionResult(
                 profile_id=failed_profile_id,
@@ -443,7 +452,7 @@ class ScanOrchestrator:
                 gated_out_decisions=(),
                 errors=stage_a_snapshot.errors,
                 partial=True,
-                partial_reasons=("STAGE_A_FAILED",),
+                partial_reasons=(fail_code,),
                 status="failed",
                 coverage=stage_a_snapshot.coverage,
                 effective_market_context=market_context,

@@ -11,7 +11,7 @@ from scanner.data_contract import (
     SnapshotStatus,
     StageCoverage,
 )
-from scanner.data_quality import DataQualityGate
+from scanner.data_quality import DataQualityGate, summarize_data_errors
 from scanner.datasource import YahooFinanceDataSource
 from scanner.feature_registry import FeatureRegistry
 from scanner.fields import FieldKey
@@ -590,6 +590,11 @@ class StagedProfilePipeline:
             for sym, view in snap_b.bars.items():
                 self.run_context.put_history(self.profile_id, sym, plan.stage_b_days, view)
             errors.extend(snap_b.errors)
+            if snap_b.errors:
+                b_err_counts, b_err_summary = summarize_data_errors(snap_b.errors)
+                for code, cnt in b_err_counts.items():
+                    pm.error_counts[code] = pm.error_counts.get(code, 0) + cnt
+                print(f"[INFO] {self.profile_id} Stage B 数据质量明细: {b_err_summary}")
             pm.stale_symbol_count += len(snap_b.stale_symbols)
             stage_b_coverage = snap_b.coverage
             stage_b_status = snap_b.status

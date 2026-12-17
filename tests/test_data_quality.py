@@ -183,6 +183,27 @@ class TestDataQualityAndReadOnlyView(unittest.TestCase):
         self.assertTrue(cov_low.reconciled)
         self.assertEqual(cov_low.status, "partial")
 
+        # 灾难级低覆盖率 3/2189（0.14% < 20%）-> 必须直接报 failed
+        cov_catastrophic = StageCoverage(
+            stage="stage_a", expected=2189, valid=3, data_failed=2186, budget_unprocessed=0
+        )
+        self.assertTrue(cov_catastrophic.reconciled)
+        self.assertEqual(cov_catastrophic.status, "failed")
+
+    def test_summarize_data_errors_aggregates_counts_and_samples(self):
+        from scanner.data_contract import DataError
+        from scanner.data_quality import summarize_data_errors
+
+        errs = [
+            DataError(symbol="AAA", stage="stage_a", code="NAN_LATEST_BAR", message="nan"),
+            DataError(symbol="BBB", stage="stage_a", code="NAN_LATEST_BAR", message="nan"),
+            DataError(symbol="CCC", stage="stage_a", code="STALE_SESSION", message="stale"),
+        ]
+        counts, summary = summarize_data_errors(errs, sample_limit=2)
+        self.assertEqual(counts, {"NAN_LATEST_BAR": 2, "STALE_SESSION": 1})
+        self.assertIn("NAN_LATEST_BAR=2(样本:AAA,BBB)", summary)
+        self.assertIn("STALE_SESSION=1(样本:CCC)", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -87,8 +87,8 @@ STRATEGY_FAMILIES = {
 STRATEGY_BRIEF_PURPOSE = {
     "large_cap_deep_value": "市值 ≥ $20B 优质白马深跌 -15%~-35% 触及 MA200 超卖重站 MA5 + 现金流/利润率底线（全周期开放）",
     "large_cap_macd_div": "市值 ≥ $20B 蓝筹水下 MACD 严格底背离企稳 + 盈利质量底线（全周期开放）",
-    "midcap_vcp_breakout": "市值 $2B~$15B 业绩/预期改善成长股 Stage 2 VCP 波动收缩突破（仅多头/偏热期放行）",
-    "midcap_rs_stage2_breakout": "市值 $2B~$15B 强相对强度（RS60/RS120）MA50 上行平台突破（仅多头/偏热期放行）",
+    "midcap_vcp_breakout": "市值 $2B~$15B 业绩/预期改善成长股 Stage 2 VCP 波动收缩突破（全周期开放 · 财报黑窗拦截）",
+    "midcap_rs_stage2_breakout": "市值 $2B~$15B 强相对强度（RS60/RS120）MA50 上行平台突破（全周期开放 · 财报黑窗拦截）",
     "microcap_post_surge_flag": "市值 $50M~$300M（$0.20~$5.00）暴涨 ≥25% 后 3 日缩量横盘二次启动（独立高危观察区）",
     "quality_growth_trend": "基本面高成长 + Stage 2 趋势复利（原 CAN SLIM 价值成长）",
     "momentum_breakout": "主升趋势 52 周/历史新高放量突破",
@@ -472,13 +472,13 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
         if regime_id == "bull_attack":
             gate_note = "多头进攻：大市值低价区 + 中市值成长主升全线放行"
         elif regime_id == "overbought_caution":
-            gate_note = "偏热警戒：大市值低价区 + 中市值成长主升放行（控制仓位防追高）"
+            gate_note = "偏热警戒：大市值低价区 + 中市值成长主升全线放行（控制仓位防追高）"
         elif regime_id == "bear_defensive":
-            gate_note = "弱势防守：关闭中市值突破策略，仅放行大市值深度低价区与水下背离"
+            gate_note = "弱势防守：大市值低价区 + 中市值成长主升均放行（弱势期中盘突破严格轻仓止损）"
         elif regime_id == "unknown":
-            gate_note = "状态未知：关闭中市值突破策略，仅放行大市值低价区防御观察"
+            gate_note = "状态未知：大市值低价区 + 中市值成长主升默认放行（注意核验大盘环境）"
         else:
-            gate_note = "回踩洗盘：关闭中市值突破策略，仅放行大市值合理低价区"
+            gate_note = "回踩洗盘：大市值低价区 + 中市值成长主升均放行（逆风期中盘突破宜轻仓精选）"
     else:
         if regime_id == "bull_attack":
             gate_note = "多头进攻：5 个正常股策略族全部放行"
@@ -812,12 +812,7 @@ def format_report_text(
             "当前交易日大市值股票池无满足深度低价区/水下背离与质量底线的标的。",
         )
         lines.append("")
-        regime_id = report.market_context.regime_id if report.market_context else "unknown"
-        mid_empty = (
-            "当前大盘处于非多头趋势期（回踩/防守），中市值突破策略已由风控门禁自动关闭。"
-            if regime_id not in ("bull_attack", "overbought_caution")
-            else "当前交易日中市值股票池无满足业绩改善与 Stage 2 VCP/强RS突破条件的标的。"
-        )
+        mid_empty = "当前交易日中市值股票池无满足业绩改善与 Stage 2 VCP/强RS突破条件的标的。"
         _append_equity_section_text(
             "【Profile 2：中市值超级成长主升期（$2B ~ $15B · 右侧趋势）】",
             report.midcap_candidates,
@@ -951,18 +946,11 @@ def format_report_html(
             "<h3 style='color:#065f46;margin-top:22px;border-bottom:2px solid #059669;padding-bottom:6px;'>"
             "🚀 Profile 2：中市值超级成长主升期（$2B ~ $15B · 业绩改善 + 右侧趋势）</h3>"
         )
-        regime_id = report.market_context.regime_id if report.market_context else "unknown"
         if not report.midcap_candidates:
             if report.is_failed:
                 parts.append(
                     "<p style='color:#991b1b;font-weight:700;font-size:13px;'>"
                     "❌ 本次扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。</p>"
-                )
-            elif regime_id not in ("bull_attack", "overbought_caution"):
-                parts.append(
-                    "<p style='color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;"
-                    "padding:8px 12px;font-size:12.5px;'>"
-                    "⛔ <b>大盘风控门禁已自动关闭中市值突破策略：</b>当前大盘处于非多头趋势期，暂停高 Beta 中盘成长右侧追涨，避免假突破回撤。</p>"
                 )
             elif report.is_partial:
                 parts.append(

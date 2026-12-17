@@ -678,8 +678,8 @@ class TestThreeProfileArchitecture(unittest.TestCase):
         for reg_id in ("pullback_accumulation", "bear_defensive"):
             ctx = _make_regime_result(reg_id).to_market_context()
             passed, rejected = gate.filter_decisions([lc_dec, mc_dec], market_context=ctx)
-            self.assertEqual([d.symbol for d in passed], ["BIGV"])
-            self.assertEqual([d.symbol for d in rejected], ["SUPERM"])
+            self.assertEqual([d.symbol for d in passed], ["BIGV", "SUPERM"])
+            self.assertEqual(rejected, [])
 
         bull_ctx = _make_regime_result("bull_attack").to_market_context()
         near_event = {

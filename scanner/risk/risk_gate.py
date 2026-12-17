@@ -20,9 +20,8 @@ EVENT_SENSITIVE_FAMILIES: frozenset[str] = frozenset(
 
 
 # 按 Regime 定义允许放行的主权益策略族：
-# - 大市值低价区（large_cap_value / large_cap_divergence）全周期开放，弱势回调期尤为有效；
-# - 中市值成长突破（midcap_vcp / midcap_stage2_breakout）仅在 bull_attack / overbought_caution 放行，
-#   在 pullback_accumulation / bear_defensive / unknown 强制关闭以防高 Beta 假突破回撤。
+# - 大市值低价区（large_cap_value / large_cap_divergence）与中市值超级成长（midcap_vcp / midcap_stage2_breakout）
+#   默认全周期开放，中市值策略同时受财报事件黑窗保护。
 ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
     "bull_attack": frozenset(
         {
@@ -53,16 +52,20 @@ ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
         {
             "large_cap_value",
             "large_cap_divergence",
+            "midcap_vcp",
+            "midcap_stage2_breakout",
             "quality_growth",
             "trend_continuation",
             "mean_reversion",
         }
     ),
-    # 熊市/恐慌防守期：关闭中盘突破与进攻策略，仅允许大市值深度低价区与高流动性超跌均值回归
+    # 熊市/恐慌防守期：旧版标准股仅留均值回归；三层级主池大市值低价区与中市值成长均默认开放（弱势期提示控仓）
     "bear_defensive": frozenset(
         {
             "large_cap_value",
             "large_cap_divergence",
+            "midcap_vcp",
+            "midcap_stage2_breakout",
             "mean_reversion",
         }
     ),
@@ -70,6 +73,8 @@ ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
         {
             "large_cap_value",
             "large_cap_divergence",
+            "midcap_vcp",
+            "midcap_stage2_breakout",
             "quality_growth",
             "trend_continuation",
             "mean_reversion",

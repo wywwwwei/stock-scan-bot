@@ -4,9 +4,9 @@ from typing import Iterable, Set, Tuple
 from scanner.fields import FieldKey
 from scanner.models.decision import StrategyManifest
 from scanner.models.profile import (
-    MICROCAP_EXPERIMENTAL_PROFILE,
+    EQUITY_PROFILES,
+    MICROCAP_PROFILES,
     ProfileId,
-    STANDARD_EQUITY_PROFILE,
 )
 
 
@@ -24,7 +24,7 @@ def canonical_strategy_window_bars(manifest: StrategyManifest) -> int:
     为每个策略固定独立的消费 K 线窗口长度（含预热缓冲），
     确保同策略在不同组合并跑、或长历史阶段超时时拿到的窗口与特征完全一致。
     """
-    if manifest.profile_id == STANDARD_EQUITY_PROFILE:
+    if manifest.profile_id in EQUITY_PROFILES:
         if manifest.preferred_history_days <= 65 and not manifest.required_features.intersection(
             LONG_HISTORY_FEATURES
         ):
@@ -102,12 +102,12 @@ class RequestPlanner:
 
         base_b_days = (
             standard_stage_b_days
-            if profile_id == STANDARD_EQUITY_PROFILE
+            if profile_id in EQUITY_PROFILES
             else microcap_stage_b_days
         )
         max_c_days = (
             standard_stage_c_days
-            if profile_id == STANDARD_EQUITY_PROFILE
+            if profile_id in EQUITY_PROFILES
             else microcap_stage_c_days
         )
 
@@ -152,8 +152,8 @@ class RequestPlanner:
             }
         )
 
-        # 仙股实验分支不触发 260 日请求或 MA200 / Growth 基本面
-        if profile_id == MICROCAP_EXPERIMENTAL_PROFILE:
+        # 微盘/仙股分支不触发 260 日请求或 MA200 / Growth 基本面
+        if profile_id in MICROCAP_PROFILES:
             needs_fundamentals = False
             fund_ids = []
             stage_b_features = frozenset(

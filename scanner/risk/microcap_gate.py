@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from scanner.models.decision import StrategyDecision
-from scanner.models.profile import MICROCAP_EXPERIMENTAL_PROFILE
+from scanner.models.profile import MICROCAP_PROFILES
 from scanner.models.setup import MicrocapRiskSnapshot
 
 
@@ -122,7 +122,7 @@ class MicrocapEligibilityGate:
         passed: List[StrategyDecision] = []
         rejected: List[StrategyDecision] = []
         for d in decisions:
-            if d.profile_id != MICROCAP_EXPERIMENTAL_PROFILE:
+            if d.profile_id not in MICROCAP_PROFILES:
                 raise ValueError(
                     f"MicrocapEligibilityGate refused decision with profile_id={d.profile_id}"
                 )

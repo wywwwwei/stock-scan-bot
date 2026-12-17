@@ -3,7 +3,12 @@ from typing import Dict, List
 
 from scanner.data_contract import AdjustmentMode
 from scanner.models.run_manifest import RequestBudget
+from strategy.large_cap.deep_value_zone import LargeCapDeepValueStrategy
+from strategy.large_cap.macd_value_divergence import LargeCapMacdDivergenceStrategy
+from strategy.midcap.rs_stage2_breakout import MidcapRsStage2BreakoutStrategy
+from strategy.midcap.vcp_breakout import MidcapVcpBreakoutStrategy
 from strategy.microcap.penny_base_ignition import PennyBaseIgnitionStrategy
+from strategy.microcap.post_surge_flag import MicrocapPostSurgeFlagStrategy
 from strategy.standard.growth_compounder import QualityGrowthTrendStrategy
 from strategy.standard.mean_reversion_exhaustion import MeanReversionExhaustionStrategy
 from strategy.standard.new_high_breakout import MomentumBreakoutStrategy
@@ -11,13 +16,46 @@ from strategy.standard.trend_continuation import TrendContinuationStrategy
 from strategy.standard.ttm_squeeze import VolatilityExpansionStrategy
 
 # ==============================================================================
-# 业务扫描配置（按 Profile 隔离：默认仅启用 5 个正交正常股策略族，仙股实验分支默认关闭）
+# 业务扫描配置（三层级互斥 Profile + 专属策略架构）
 # ==============================================================================
 
 # 强制统一复权口径 ("auto_adjusted" | "raw")，批量/单股回退/预过滤全部共用
 ADJUSTMENT_MODE: AdjustmentMode = "auto_adjusted"
 
-# ===== 正常股默认策略族（5 个正交策略族）=====
+# ===== 观察模式开关（微盘观察区在未接入盘口/增发数据源时允许输出纯技术警示清单）=====
+ENABLE_MICROCAP_EXPERIMENTAL: bool = (
+    os.getenv("ENABLE_MICROCAP_EXPERIMENTAL", "true").lower() == "true"
+)
+ENABLE_MICROCAP_FLAG: bool = (
+    os.getenv(
+        "ENABLE_MICROCAP_FLAG",
+        os.getenv("ENABLE_MICROCAP_EXPERIMENTAL", "true"),
+    ).lower()
+    == "true"
+)
+MICROCAP_ADVISORY_MODE: bool = (
+    os.getenv("MICROCAP_ADVISORY_MODE", "true").lower() == "true"
+)
+
+# ===== 三层级主扫描专属策略族（默认启用）=====
+# Profile 1: 大市值核心低价区（>= $20B，全周期开放）
+LARGE_CAP_STRATEGIES = [
+    LargeCapDeepValueStrategy(),
+    LargeCapMacdDivergenceStrategy(),
+]
+
+# Profile 2: 中市值超级成长主升期（$2B ~ $15B，仅多头/偏热趋势期开放）
+MIDCAP_STRATEGIES = [
+    MidcapVcpBreakoutStrategy(),
+    MidcapRsStage2BreakoutStrategy(),
+]
+
+# Profile 3: 微盘强势旗形观察区（$50M ~ $300M，独立高危附录）
+MICROCAP_FLAG_STRATEGIES = [
+    MicrocapPostSurgeFlagStrategy(require_risk_snapshot=not MICROCAP_ADVISORY_MODE),
+]
+
+# ===== 向后兼容保留：旧版 5 族标准股与微盘实验策略 =====
 STANDARD_STRATEGIES = [
     QualityGrowthTrendStrategy(),
     MomentumBreakoutStrategy(),
@@ -25,18 +63,7 @@ STANDARD_STRATEGIES = [
     VolatilityExpansionStrategy(),
     MeanReversionExhaustionStrategy(),
 ]
-
-# 向后兼容别名
 EXECUTE_STRATEGIES = STANDARD_STRATEGIES
-
-# ===== 仙股观察区（独立隔离附录，绝不混入正常股）=====
-ENABLE_MICROCAP_EXPERIMENTAL: bool = (
-    os.getenv("ENABLE_MICROCAP_EXPERIMENTAL", "true").lower() == "true"
-)
-# 观察模式：在未接入专业盘口价差/稀释增发数据源时，允许输出纯技术形态观察清单（邮件中附显眼风控警示，供人工二次核查）
-MICROCAP_ADVISORY_MODE: bool = (
-    os.getenv("MICROCAP_ADVISORY_MODE", "true").lower() == "true"
-)
 MICROCAP_EXPERIMENTAL_STRATEGIES = [
     PennyBaseIgnitionStrategy(require_risk_snapshot=not MICROCAP_ADVISORY_MODE),
 ]
@@ -72,7 +99,7 @@ MIN_BREADTH_COVERAGE_RATIO: float = 0.70
 DEFAULT_REQUEST_BUDGET = RequestBudget(
     max_batch_requests=250,
     max_fallback_requests=40,
-    max_fundamental_requests=40,
+    max_fundamental_requests=80,
     max_event_requests=40,
     max_microcap_enrichment_requests=30,
     max_stage_duration_seconds=600.0,

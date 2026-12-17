@@ -19,9 +19,9 @@ from scanner.fundamentals import FundamentalsProvider
 from scanner.models.decision import StrategyDecision
 from scanner.models.market_context import MarketContext
 from scanner.models.profile import (
-    MICROCAP_EXPERIMENTAL_PROFILE,
+    EQUITY_PROFILES,
+    MICROCAP_PROFILES,
     ProfileId,
-    STANDARD_EQUITY_PROFILE,
 )
 from scanner.models.run_manifest import RunManifest
 from scanner.models.setup import DailyStrategyContext
@@ -179,6 +179,95 @@ def _cheap_gate_mean_reversion(view: ReadOnlyBarView) -> bool:
     return False
 
 
+def _cheap_gate_large_cap_deep_value(view: ReadOnlyBarView) -> bool:
+    """
+    LargeCapDeepValueStrategy 保守低成本前置门禁：
+    要求 Close >= $10、ADV20 >= $20M（未知放行）、当日收阳且接近/站上 MA5、近 10 日存在 RSI <= 34 超卖读数（含 2pt 预热容差）。
+    """
+    last = view.last_row()
+    close = float(last.get(FieldKey.CLOSE.value, 0.0))
+    open_px = float(last.get(FieldKey.OPEN.value, 0.0))
+    ma5 = last.get(FieldKey.MA5.value)
+    avg_dv_20 = last.get(FieldKey.AVG_DOLLAR_VOL_20.value)
+
+    if close < 10.0 or close <= open_px:
+        return False
+    if avg_dv_20 is not None and not pd.isna(avg_dv_20) and float(avg_dv_20) < 20_000_000.0:
+        return False
+    if ma5 is not None and not pd.isna(ma5) and close < float(ma5) * 0.995:
+        return False
+    if FieldKey.RSI14.value in view.columns:
+        rsis = view.to_numpy(FieldKey.RSI14.value)[-min(10, len(view)) :]
+        valid_rsis = rsis[~np.isnan(rsis)]
+        if len(valid_rsis) > 0 and float(np.min(valid_rsis)) > 34.0:
+            return False
+    return True
+
+
+def _cheap_gate_large_cap_macd_div(view: ReadOnlyBarView) -> bool:
+    """
+    LargeCapMacdDivergenceStrategy 保守低成本前置门禁：
+    要求 Close >= $10、ADV20 >= $20M（未知放行）、当日不收阴、RSI <= 58，且水下 MACD 柱体收敛或金叉。
+    """
+    last = view.last_row()
+    close = float(last.get(FieldKey.CLOSE.value, 0.0))
+    open_px = float(last.get(FieldKey.OPEN.value, 0.0))
+    avg_dv_20 = last.get(FieldKey.AVG_DOLLAR_VOL_20.value)
+    rsi_now = last.get(FieldKey.RSI14.value)
+
+    if close < 10.0 or close < open_px:
+        return False
+    if avg_dv_20 is not None and not pd.isna(avg_dv_20) and float(avg_dv_20) < 20_000_000.0:
+        return False
+    if rsi_now is not None and not pd.isna(rsi_now) and float(rsi_now) > 58.0:
+        return False
+    if (
+        FieldKey.MACD_DIF.value in view.columns
+        and FieldKey.MACD_DEA.value in view.columns
+        and FieldKey.MACD_HISTOGRAM.value in view.columns
+        and len(view) >= 3
+    ):
+        difs = view.to_numpy(FieldKey.MACD_DIF.value)[-3:]
+        deas = view.to_numpy(FieldKey.MACD_DEA.value)[-3:]
+        hists = view.to_numpy(FieldKey.MACD_HISTOGRAM.value)[-3:]
+        if not (np.isnan(difs).any() or np.isnan(deas).any() or np.isnan(hists).any()):
+            underwater = float(deas[-1]) < 0.05
+            shrinking_or_cross = float(hists[-2]) < 0.0 and float(hists[-1]) > float(hists[-2])
+            near_cross = float(difs[-1]) >= float(deas[-1]) - abs(float(deas[-1])) * 0.15
+            return underwater and shrinking_or_cross and near_cross
+    return True
+
+
+def _cheap_gate_midcap_breakout(view: ReadOnlyBarView) -> bool:
+    """
+    MidcapVcpBreakoutStrategy / MidcapRsStage2BreakoutStrategy 保守低成本前置门禁：
+    要求 Close >= $5、ADV20 >= $10M（未知放行）、站上 MA50、当日放量阳线突破近 20 日收盘平台。
+    """
+    if len(view) < 21:
+        return False
+    last = view.last_row()
+    close = float(last.get(FieldKey.CLOSE.value, 0.0))
+    open_px = float(last.get(FieldKey.OPEN.value, 0.0))
+    ma50 = last.get(FieldKey.MA50.value)
+    avg_dv_20 = last.get(FieldKey.AVG_DOLLAR_VOL_20.value)
+    vol_ratio_20 = last.get(FieldKey.VOL_RATIO_20.value)
+
+    if close < 5.0 or close <= open_px:
+        return False
+    if avg_dv_20 is not None and not pd.isna(avg_dv_20) and float(avg_dv_20) < 10_000_000.0:
+        return False
+    if ma50 is not None and not pd.isna(ma50) and close <= float(ma50):
+        return False
+    if vol_ratio_20 is not None and not pd.isna(vol_ratio_20) and float(vol_ratio_20) < 1.2:
+        return False
+
+    closes = view.to_numpy(FieldKey.CLOSE.value)
+    prev_20_max = float(np.nanmax(closes[-21:-1]))
+    if not np.isnan(prev_20_max) and close <= prev_20_max:
+        return False
+    return True
+
+
 def _cheap_gate_needs_long_history(
     view: ReadOnlyBarView,
     strategy_ids: Tuple[str, ...],
@@ -200,6 +289,15 @@ def _cheap_gate_needs_long_history(
         elif sid == "mean_reversion_exhaustion":
             if _cheap_gate_mean_reversion(view):
                 return True
+        elif sid == "large_cap_deep_value":
+            if _cheap_gate_large_cap_deep_value(view):
+                return True
+        elif sid == "large_cap_macd_div":
+            if _cheap_gate_large_cap_macd_div(view):
+                return True
+        elif sid in ("midcap_vcp_breakout", "midcap_rs_stage2_breakout"):
+            if _cheap_gate_midcap_breakout(view):
+                return True
         else:
             # 未知自定义长周期策略保守放行
             return True
@@ -207,10 +305,14 @@ def _cheap_gate_needs_long_history(
     return False
 
 
-def _cheap_gate_microcap_stage_c(view: ReadOnlyBarView) -> bool:
+def _cheap_gate_microcap_stage_c(
+    view: ReadOnlyBarView,
+    strategy_ids: Tuple[str, ...] = (),
+) -> bool:
     """
     Microcap Stage B (35d) 低成本预筛：
-    仅对当日收阳且涨幅 >= 4%、成交额 >= $200,000 的微盘异动候选补取 75d 历史。
+    - 兼容微盘旗形策略（温和收阳 0%~9% + 近 12 日存在 >=22% 脉冲幅度 + 成交额 >= $150K）；
+    - 默认/传统低位起爆策略：当日收阳且涨幅 >= 4%、成交额 >= $200K。
     """
     if view.empty or len(view) < 2:
         return False
@@ -220,9 +322,22 @@ def _cheap_gate_microcap_stage_c(view: ReadOnlyBarView) -> bool:
     open_px = float(last.get(FieldKey.OPEN.value, 0.0))
     prev_close = float(prev.get(FieldKey.CLOSE.value, 0.0))
     dv = float(last.get(FieldKey.DOLLAR_VOLUME.value, 0.0))
-    if prev_close <= 0 or close <= open_px or dv < 200_000.0:
+    if prev_close <= 0 or close <= open_px:
         return False
-    return (close - prev_close) / prev_close >= 0.04
+    chg = (close - prev_close) / prev_close
+
+    if "microcap_post_surge_flag" in strategy_ids:
+        if 0.0 <= chg <= 0.09 and dv >= 150_000.0 and len(view) >= 12:
+            highs = view.to_numpy(FieldKey.HIGH.value)[-12:]
+            lows = view.to_numpy(FieldKey.LOW.value)[-12:]
+            min_l = float(np.nanmin(lows))
+            max_h = float(np.nanmax(highs))
+            if min_l > 0 and (max_h - min_l) / min_l >= 0.22:
+                return True
+
+    if dv >= 200_000.0 and chg >= 0.04:
+        return True
+    return False
 
 
 class StagedProfilePipeline:
@@ -256,6 +371,7 @@ class StagedProfilePipeline:
         min_breadth_sample_size: int = 50,
         min_breadth_coverage: float = 0.70,
         enable_cross_family_bonus: bool = True,
+        update_market_breadth: bool = True,
     ) -> None:
         self.profile_id: ProfileId = profile_id
         self.strategies = tuple(strategies)
@@ -272,6 +388,7 @@ class StagedProfilePipeline:
         self.microcap_advisory_mode = microcap_advisory_mode
         self.min_breadth_sample_size = min_breadth_sample_size
         self.min_breadth_coverage = min_breadth_coverage
+        self.update_market_breadth = update_market_breadth
 
         from scanner.strategy_host import StrategyHost
 
@@ -349,7 +466,7 @@ class StagedProfilePipeline:
 
         # ===== Microcap 前置风控：严格模式 Fail-Closed 拦截；观察模式跳过风控桩并标注待人工核查 =====
         active_symbols = list(symbol_list)
-        if self.profile_id == MICROCAP_EXPERIMENTAL_PROFILE:
+        if self.profile_id in MICROCAP_PROFILES:
             if self.microcap_advisory_mode:
                 pm.stage_pass_count["microcap_eligible"] = len(active_symbols)
             else:
@@ -517,7 +634,7 @@ class StagedProfilePipeline:
             stage_b_views[sym] = enriched
             stage_b_features_map[sym] = feat_summary
 
-            if self.profile_id == STANDARD_EQUITY_PROFILE:
+            if self.profile_id in EQUITY_PROFILES:
                 last = enriched.last_row()
                 c = last.get(FieldKey.CLOSE.value)
                 m20 = last.get(FieldKey.MA20.value)
@@ -578,10 +695,11 @@ class StagedProfilePipeline:
                 effective_market_context=market_context,
             )
 
-        # 若 standard-equity 计算出有效市场宽度，按代表性规则更新唯一真源 effective_market_ctx
+        # 若主权益 Profile 计算出有效市场宽度且启用宽度升级，按代表性规则更新唯一真源 effective_market_ctx
         effective_market_ctx = market_context
         if (
-            self.profile_id == STANDARD_EQUITY_PROFILE
+            self.profile_id in EQUITY_PROFILES
+            and self.update_market_breadth
             and market_context is not None
             and market_context.raw_regime is not None
             and hasattr(market_context.raw_regime, "to_market_context")
@@ -598,7 +716,7 @@ class StagedProfilePipeline:
             )
 
         # 按当前有效 Regime 预裁剪被门禁拦截的策略族，避免发起无效长周期与基本面请求
-        if self.profile_id == STANDARD_EQUITY_PROFILE and effective_market_ctx is not None:
+        if self.profile_id in EQUITY_PROFILES and effective_market_ctx is not None:
             allowed_families = self.standard_risk_gate.allowed_families(effective_market_ctx)
             active_strategies = tuple(
                 s for s in self.strategies if s.manifest.family in allowed_families
@@ -621,7 +739,7 @@ class StagedProfilePipeline:
         if active_plan.stage_c_days is not None and active_plan.long_strategy_ids:
             t_c = time.perf_counter()
             stage_c_deadline = self._compute_stage_deadline(manifest, run_deadline)
-            if self.profile_id == STANDARD_EQUITY_PROFILE:
+            if self.profile_id in EQUITY_PROFILES:
                 stage_c_candidates = [
                     sym
                     for sym, v in stage_b_views.items()
@@ -631,7 +749,7 @@ class StagedProfilePipeline:
                 stage_c_candidates = [
                     sym
                     for sym, v in stage_b_views.items()
-                    if _cheap_gate_microcap_stage_c(v)
+                    if _cheap_gate_microcap_stage_c(v, active_plan.long_strategy_ids)
                 ]
 
             need_c = self.run_context.symbols_needing_history(
@@ -765,9 +883,9 @@ class StagedProfilePipeline:
 
         window_cache: Dict[Tuple[str, int], Tuple[ReadOnlyBarView, Dict[str, object]]] = {}
 
-        # ===== Stage D: 昂贵数据后置——仅对活跃放行且通过技术面门禁的 Growth 候选请求基本面 =====
+        # ===== Stage D: 昂贵数据后置——仅对活跃放行且通过技术面门禁的候选请求基本面 =====
         if (
-            self.profile_id == STANDARD_EQUITY_PROFILE
+            self.profile_id in EQUITY_PROFILES
             and active_plan.needs_fundamentals
             and self.fundamentals_provider is not None
         ):
@@ -821,7 +939,7 @@ class StagedProfilePipeline:
                         partial_reasons.append("FUNDAMENTALS_BUDGET_EXHAUSTED")
                 pm.request_count["fundamentals"] = self.fundamentals_provider.requests_used
             pm.record_latency("stage_d_fundamentals", (time.perf_counter() - t_d) * 1000.0)
-        elif self.profile_id == STANDARD_EQUITY_PROFILE and plan.needs_fundamentals:
+        elif self.profile_id in EQUITY_PROFILES and plan.needs_fundamentals:
             pm.stage_pass_count["stage_d_growth_finalists"] = 0
 
         # ===== 策略执行阶段 (StrategyHost 异常隔离 + 每策略独立固定窗口) =====
@@ -840,13 +958,13 @@ class StagedProfilePipeline:
             local_cache: Dict[Tuple[str, int], Tuple[ReadOnlyBarView, Dict[str, object]]] = {}
             contexts_by_sid: Dict[str, DailyStrategyContext] = {}
             fund_snap = (
-                self.run_context.get_fundamental(sym)
-                if self.profile_id == STANDARD_EQUITY_PROFILE
+                self.run_context.get_fundamental(sym, profile_id=self.profile_id)
+                if self.profile_id in EQUITY_PROFILES
                 else None
             )
             mc_risk = (
-                self.run_context.get_microcap_risk(sym)
-                if self.profile_id == MICROCAP_EXPERIMENTAL_PROFILE
+                self.run_context.get_microcap_risk(sym, profile_id=self.profile_id)
+                if self.profile_id in MICROCAP_PROFILES
                 else None
             )
             for s in active_strategies:
@@ -888,7 +1006,7 @@ class StagedProfilePipeline:
         # ===== 独立事件/财报日历补齐（在 Top N 排序之前，不依赖 Growth 开关）=====
         matched_raw = [d for d in all_decisions if d.matched]
         if (
-            self.profile_id == STANDARD_EQUITY_PROFILE
+            self.profile_id in EQUITY_PROFILES
             and self.event_provider is not None
             and matched_raw
         ):
@@ -920,7 +1038,7 @@ class StagedProfilePipeline:
                 pm.record_latency("stage_events", (time.perf_counter() - t_ev) * 1000.0)
 
         # ===== Risk Gate + Deterministic Ranker =====
-        if self.profile_id == STANDARD_EQUITY_PROFILE:
+        if self.profile_id in EQUITY_PROFILES:
             passed_decisions, gated_out = self.standard_risk_gate.filter_decisions(
                 matched_raw,
                 market_context=effective_market_ctx,
@@ -934,11 +1052,14 @@ class StagedProfilePipeline:
                 reference_time=manifest.observed_at,
             )
 
-        sectors = {
-            sym: snap.sector
-            for sym, snap in self.run_context.fundamentals.items()
-            if snap.sector
-        }
+        sectors: Dict[str, str] = {}
+        for sym, meta in self.run_context.universe_metadata.items():
+            sec = str(meta.get("sector", "")).strip()
+            if sec:
+                sectors[sym] = sec
+        for sym, snap in self.run_context.fundamentals.items():
+            if snap.sector:
+                sectors[sym] = snap.sector
         ranked_candidates = self.ranker.rank(passed_decisions, sectors_by_symbol=sectors)
 
         for cand in ranked_candidates:

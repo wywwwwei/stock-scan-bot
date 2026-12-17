@@ -14,23 +14,25 @@ from scanner.config.mail import (
 from scanner.config.scan import (
     ADJUSTMENT_MODE,
     DEFAULT_REQUEST_BUDGET,
-    ENABLE_MICROCAP_EXPERIMENTAL,
+    ENABLE_MICROCAP_FLAG,
     HISTORY_BATCH_SIZE,
     HISTORY_TIMEOUT_SEC,
+    LARGE_CAP_STRATEGIES,
     MAX_BATCH_CONCURRENCY,
     MICROCAP_ADVISORY_MODE,
-    MICROCAP_EXPERIMENTAL_STRATEGIES,
+    MICROCAP_FLAG_STRATEGIES,
+    MIDCAP_STRATEGIES,
     MIN_BREADTH_COVERAGE_RATIO,
     MIN_BREADTH_SAMPLE_SIZE,
     PREFILTER_BATCH_SIZE,
     SCAN_MAX_WORKERS,
-    STANDARD_STRATEGIES,
     TARGET_STOCKS,
     YF_MAX_CALLS_PER_SEC,
 )
 from scanner.config.universe_profiles import (
-    MICROCAP_EXPERIMENTAL_CONFIG,
-    STANDARD_EQUITY_CONFIG,
+    LARGE_CAP_VALUE_CONFIG,
+    MICROCAP_FLAG_CONFIG,
+    MIDCAP_GROWTH_CONFIG,
 )
 from scanner.datasource import YahooFinanceDataSource
 from scanner.formatter import format_report_html, format_report_text
@@ -40,6 +42,7 @@ from scanner.orchestrator import ScanOrchestrator, ScanRunReport
 from scanner.prefilter_datasource import YahooBatchPrefilterDataSource
 from scanner.providers.event_data import EventCalendarProvider
 from scanner.providers.microcap_risk_data import MicrocapRiskDataProvider
+from scanner.stock_universe import fetch_us_screener_universe_report
 
 
 def create_orchestrator() -> ScanOrchestrator:
@@ -71,22 +74,34 @@ def create_orchestrator() -> ScanOrchestrator:
         budget=budget,
     )
 
-    microcap_cfg = replace(
-        MICROCAP_EXPERIMENTAL_CONFIG,
-        enabled=ENABLE_MICROCAP_EXPERIMENTAL,
+    microcap_flag_cfg = replace(
+        MICROCAP_FLAG_CONFIG,
+        enabled=ENABLE_MICROCAP_FLAG,
         advisory_mode=MICROCAP_ADVISORY_MODE,
+    )
+    active_profile_configs = (
+        LARGE_CAP_VALUE_CONFIG,
+        MIDCAP_GROWTH_CONFIG,
+        microcap_flag_cfg,
     )
 
     return ScanOrchestrator(
         datasource=datasource,
-        standard_strategies=STANDARD_STRATEGIES,
-        microcap_strategies=MICROCAP_EXPERIMENTAL_STRATEGIES,
+        large_cap_strategies=LARGE_CAP_STRATEGIES,
+        midcap_strategies=MIDCAP_STRATEGIES,
+        microcap_flag_strategies=MICROCAP_FLAG_STRATEGIES,
         prefilter_datasource=prefilter_ds,
         fundamentals_provider=fundamentals_provider,
         event_provider=event_provider,
         microcap_risk_provider=microcap_risk_provider,
-        standard_profile_config=STANDARD_EQUITY_CONFIG,
-        microcap_profile_config=microcap_cfg,
+        universe_fetcher=lambda: fetch_us_screener_universe_report(
+            exchanges=("nasdaq", "nyse"),
+            profile_configs=active_profile_configs,
+            fallback_to_nasdaq_listed=True,
+        ),
+        large_cap_profile_config=LARGE_CAP_VALUE_CONFIG,
+        midcap_profile_config=MIDCAP_GROWTH_CONFIG,
+        microcap_flag_profile_config=microcap_flag_cfg,
         budget=budget,
         max_workers=SCAN_MAX_WORKERS,
         batch_size=HISTORY_BATCH_SIZE,

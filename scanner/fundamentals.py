@@ -254,6 +254,10 @@ class FundamentalsProvider:
             roe = _opt_float(info.get("returnOnEquity"))
             op_margin = _opt_float(info.get("operatingMargins"))
             fcf = _opt_float(info.get("freeCashflow"))
+            forward_eps = _opt_float(info.get("forwardEps"))
+            trailing_eps = _opt_float(info.get("trailingEps"))
+            earnings_q_growth = _opt_float(info.get("earningsQuarterlyGrowth"))
+            forward_pe = _opt_float(info.get("forwardPE"))
             sector = str(info.get("sector") or "Unknown")
 
             period_end = _parse_date_safe(info.get("mostRecentQuarter"))
@@ -276,6 +280,10 @@ class FundamentalsProvider:
                 next_earnings_date=next_earnings,
                 is_point_in_time=False,
                 source="yfinance.info",
+                forward_eps=forward_eps,
+                trailing_eps=trailing_eps,
+                earnings_quarterly_growth=earnings_q_growth,
+                forward_pe=forward_pe,
             )
 
             with self._lock:

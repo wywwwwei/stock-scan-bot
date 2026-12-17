@@ -8,9 +8,9 @@ from scanner.indicators import preprocess_data
 from scanner.models.decision import StrategyManifest
 from scanner.models.market_context import MarketContext
 from scanner.models.profile import (
-    MICROCAP_EXPERIMENTAL_PROFILE,
+    EQUITY_PROFILES,
+    MICROCAP_PROFILES,
     ProfileId,
-    STANDARD_EQUITY_PROFILE,
 )
 
 
@@ -123,7 +123,7 @@ class FeatureRegistry:
                 )
             for feat in m.required_features:
                 if (
-                    self.profile_id == MICROCAP_EXPERIMENTAL_PROFILE
+                    self.profile_id in MICROCAP_PROFILES
                     and feat in MICROCAP_DISALLOWED_FEATURES
                 ):
                     raise ValueError(
@@ -169,7 +169,7 @@ class FeatureRegistry:
             "computed_columns": tuple(df.columns),
         }
 
-        if wants_rs and self.profile_id == STANDARD_EQUITY_PROFILE:
+        if wants_rs and self.profile_id in EQUITY_PROFILES:
             rs_map = compute_relative_strength_features(df, market_context)
             summary.update(rs_map)
 

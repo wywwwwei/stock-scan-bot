@@ -50,6 +50,10 @@ class FundamentalSnapshot:
     is_point_in_time: bool = False
     source: str = "yfinance"
     observed_at: Optional[datetime] = None
+    forward_eps: Optional[float] = None
+    trailing_eps: Optional[float] = None
+    earnings_quarterly_growth: Optional[float] = None
+    forward_pe: Optional[float] = None
 
 
 def _is_valid_finite_number(val: object) -> bool:

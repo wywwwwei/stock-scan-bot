@@ -136,33 +136,45 @@ class RunDataContext:
         with self._lock:
             self.fundamentals[snapshot.symbol] = snapshot
 
-    def get_fundamental(self, symbol: str) -> Optional[FundamentalSnapshot]:
+    def get_fundamental(
+        self,
+        symbol: str,
+        profile_id: str = "standard-equity",
+    ) -> Optional[FundamentalSnapshot]:
         with self._lock:
             snap = self.fundamentals.get(symbol)
             if snap is not None:
-                self._record_reuse("standard-equity", "fundamentals")
+                self._record_reuse(profile_id, "fundamentals")
             return snap
 
     def put_event(self, snapshot: EventSnapshot) -> None:
         with self._lock:
             self.events[snapshot.symbol] = snapshot
 
-    def get_event(self, symbol: str) -> Optional[EventSnapshot]:
+    def get_event(
+        self,
+        symbol: str,
+        profile_id: str = "standard-equity",
+    ) -> Optional[EventSnapshot]:
         with self._lock:
             snap = self.events.get(symbol)
             if snap is not None:
-                self._record_reuse("standard-equity", "events")
+                self._record_reuse(profile_id, "events")
             return snap
 
     def put_microcap_risk(self, snapshot: MicrocapRiskSnapshot) -> None:
         with self._lock:
             self.microcap_risk[snapshot.symbol] = snapshot
 
-    def get_microcap_risk(self, symbol: str) -> Optional[MicrocapRiskSnapshot]:
+    def get_microcap_risk(
+        self,
+        symbol: str,
+        profile_id: str = "microcap-experimental",
+    ) -> Optional[MicrocapRiskSnapshot]:
         with self._lock:
             snap = self.microcap_risk.get(symbol)
             if snap is not None:
-                self._record_reuse("microcap-experimental", "microcap_risk")
+                self._record_reuse(profile_id, "microcap_risk")
             return snap
 
     def record_errors(self, errors: List[DataError]) -> None:

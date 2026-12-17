@@ -7,6 +7,61 @@ from typing import Dict, Optional
 # ==============================================================================
 
 STRATEGY_PLAYBOOKS: Dict[str, Dict[str, str]] = {
+    "large_cap_deep_value": {
+        "name": "large_cap_deep_value",
+        "title": "Large-Cap Deep Value Zone (大市值核心低价区)",
+        "category": "🏛️ Profile 1 · 大市值低价区 (≥ $20B · 全周期开放)",
+        "purpose": "专注市值 ≥ $20B、高流动性（ADV20 ≥ $20M）的优质大盘白马，在距 52 周高点深度回调 -15% ~ -35%、触及或跌破 MA200 且近 10 日出现 RSI 超卖后，捕捉当日阳线重站 MA5 的长线配置窗口；同时强制自由现金流为正、营业利润率 ≥ 10%、ROE ≥ 12%、营收未显著下滑以规避基本面恶化陷阱。",
+        "entry": "左侧深度回撤企稳收阳重站 MA5 时分批建仓，避免在下跌加速阴线中一次性满仓。",
+        "holding_period": "中长线价值修复周期（60 个交易日左右，给予大市值机构回补充分时间）。",
+        "take_profit": "回归 52 周高点阻力区或估值中枢修复后分批止盈。",
+        "stop_loss": "采用宽结构风控线（-15% 硬底线与近 10 日低点 - 1.0×ATR14 结合），防止大盘正常波动洗出。",
+        "tips": "全大盘周期开放（大盘回踩洗盘与弱势防守期往往是优质大盘股的黄金布局窗口）；切勿套用于中小市值题材股。",
+    },
+    "large_cap_macd_div": {
+        "name": "large_cap_macd_div",
+        "title": "Large-Cap Underwater MACD Divergence (大市值水下底背离)",
+        "category": "🏛️ Profile 1 · 大市值低价区 (≥ $20B · 全周期开放)",
+        "purpose": "在市值 ≥ $20B 且具备盈利质量底线（FCF > 0、营业利润率 ≥ 10%、ROE ≥ 10%）的大盘核心标的池中，捕捉水下 MACD 严格底背离（二次探底 DIF 抬高）叠加柱体收敛或金叉的企稳买点，补充尚未深跌至 MA200 下方的蓝筹回调机会。",
+        "entry": "水下底背离确立且当日收阳或平盘企稳时分批介入。",
+        "holding_period": "中线波段修复周期（30 ~ 60 个交易日）。",
+        "take_profit": "反弹回归 MA50 / 前高阻力区时分批兑现。",
+        "stop_loss": "以二次探底 L2 低点减去 0.75×ATR14 作为结构失效止损（上限 -12%）。",
+        "tips": "仅在大市值优质白马上执行左侧背离低吸；若放量跌穿二次探底低点，说明下跌中继，应果断止损。",
+    },
+    "midcap_vcp_breakout": {
+        "name": "midcap_vcp_breakout",
+        "title": "Mid-Cap VCP Breakout (中盘业绩 VCP 突破)",
+        "category": "🏆 Profile 2 · 中市值超级成长 ($2B ~ $15B · 仅多头趋势期)",
+        "purpose": "锁定市值 $2B ~ $15B 的中市值高成长标的，要求业绩与预期改善（营收增速 ≥ 15% + EPS 增速/一致预期盈利上修/优质盈利三项支柱至少满足两项），在 Stage 2 多头通道内经历波动收缩（10日振幅 < 30日振幅 65%）后放量阳线突破 20 日平台。",
+        "entry": "右侧突破 20 日收盘平台且成交量放大至 20 日均量 1.3 倍以上时顺势跟进，严禁临近财报日追入。",
+        "holding_period": "中线主升波段（以 MA50 作为趋势骑乘生命线）。",
+        "take_profit": "沿 MA50 趋势跟踪持有主升浪，出现放量破位或有效跌破 MA50 时分批结清。",
+        "stop_loss": "以突破枢轴低点 / MA20 减去 0.75×ATR14 作为初始止损（硬底线 -10%）。",
+        "tips": "仅在多头进攻期与偏热强势期放行；大盘进入回踩洗盘或弱势防守期时由风控门禁自动关闭，严禁逆大势追高。",
+    },
+    "midcap_rs_stage2_breakout": {
+        "name": "midcap_rs_stage2_breakout",
+        "title": "Mid-Cap RS Stage 2 Breakout (中盘强RS主升突破)",
+        "category": "🏆 Profile 2 · 中市值超级成长 ($2B ~ $15B · 仅多头趋势期)",
+        "purpose": "筛选市值 $2B ~ $15B、业绩与盈利预期同步改善且多周期相对强度持续跑赢大盘（RS60 ≥ +5%、RS120 ≥ +10%）的中盘领涨成长股，在 MA50 明确上行且距 52 周高点 ≤ 15% 时捕捉放量平台突破。",
+        "entry": "确认放量阳线站上近 20 日收盘高点、远离财报窗口且大盘处于顺风趋势期时介入。",
+        "holding_period": "中线趋势骑乘周期（沿 MA50 趋势跟踪，不因短期震荡提前离场）。",
+        "take_profit": "主升浪加速远离均线后分批止盈，或跌破 MA50 趋势支撑离场。",
+        "stop_loss": "以突破日低点 / MA20 减去 0.75×ATR14 作为初始止损（硬底线 -10%）。",
+        "tips": "强依赖大盘顺风趋势与业绩持续兑现；弱势大盘环境中自动屏蔽，财报前 2 个交易日内自动拦截。",
+    },
+    "microcap_post_surge_flag": {
+        "name": "microcap_post_surge_flag",
+        "title": "[Observation] Microcap Post-Surge Tight Flag (微盘强势旗形)",
+        "category": "⚠️ Profile 3 · 微盘观察区 ($50M ~ $300M · 独立高危附录)",
+        "purpose": "仅归属 microcap-flag 独立高危观察区（市值 $50M ~ $300M，股价 $0.20 ~ $5.00，严禁使用抄底逻辑）。要求近 4~8 个交易日先出现 ≥25% 的真实主力脉冲拉升，随后连续 3 日缩量强势横盘（均量 ≤ 峰值 45%、稳守涨幅 60% 以上），今日温和收阳二次启动。",
+        "entry": "绝不在首日暴涨后追高接盘，也不抄底无资金问津的阴跌仙股；仅极小仓位观察缩量旗形二次启动，盘前务必人工核查盘口价差、增发稀释与停牌公告。",
+        "holding_period": "短线快进快出周期（5 ~ 10 个交易日，严禁长期死扛）。",
+        "take_profit": "出现再次放量冲高时果断分批兑现，防止流动性突然枯竭回撤。",
+        "stop_loss": "以旗形整理区间下沿减去 0.5×ATR14 作为结构失效位（硬止损 -12%）。",
+        "tips": "微盘股存在极高滑点、隔夜跳空、增发稀释与退市风险；本附录与大盘/中盘主池严格物理隔离，绝不混排。",
+    },
     "quality_growth_trend": {
         "name": "quality_growth_trend",
         "title": "Quality Growth Trend (价值成长趋势)",
@@ -76,6 +131,16 @@ STRATEGY_PLAYBOOKS: Dict[str, Dict[str, str]] = {
 }
 
 _KEYWORD_TO_STRATEGY = {
+    "large_cap_deep_value": "large_cap_deep_value",
+    "LargeCapDeepValue": "large_cap_deep_value",
+    "large_cap_macd_div": "large_cap_macd_div",
+    "LargeCapMacdDivergence": "large_cap_macd_div",
+    "midcap_vcp_breakout": "midcap_vcp_breakout",
+    "MidcapVcpBreakout": "midcap_vcp_breakout",
+    "midcap_rs_stage2_breakout": "midcap_rs_stage2_breakout",
+    "MidcapRsStage2Breakout": "midcap_rs_stage2_breakout",
+    "microcap_post_surge_flag": "microcap_post_surge_flag",
+    "MicrocapPostSurgeFlag": "microcap_post_surge_flag",
     "quality_growth": "quality_growth_trend",
     "Quality Growth": "quality_growth_trend",
     "GrowthCompounder": "quality_growth_trend",
@@ -125,8 +190,9 @@ def get_strategy_playbook(
 
 def format_playbook_html(playbook: Dict[str, str]) -> str:
     category_text = playbook.get("category", "")
-    is_compounder = "🏆" in category_text or "Quality Growth" in category_text
-    is_experimental = "Experimental" in category_text
+    is_compounder = "🏆" in category_text or "Quality Growth" in category_text or "Profile 2" in category_text
+    is_value = "🏛️" in category_text or "Profile 1" in category_text
+    is_experimental = "Experimental" in category_text or "Profile 3" in category_text or "⚠️" in category_text
 
     if is_experimental:
         border_color = "#d97706"
@@ -138,6 +204,11 @@ def format_playbook_html(playbook: Dict[str, str]) -> str:
         bg_color = "linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)"
         title_color = "#065f46"
         badge_style = "background-color: #d1fae5; color: #065f46; border: 1px solid #a7f3d0;"
+    elif is_value:
+        border_color = "#1d4ed8"
+        bg_color = "linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%)"
+        title_color = "#1e3a8a"
+        badge_style = "background-color: #dbeafe; color: #1e40af; border: 1px solid #93c5fd;"
     else:
         border_color = "#2563eb"
         bg_color = "#f8fafc"

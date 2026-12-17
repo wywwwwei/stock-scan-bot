@@ -99,12 +99,15 @@ class RunMetrics:
             f"- Stale Symbols: `{self.common_stale_symbol_count}` | Rate Limits (429): `{self.common_rate_limit_count}` | Fallbacks: `{self.common_fallback_count}`",
             "",
         ]
+        title_map = {
+            "large-cap-value": "Large-Cap Value Profile",
+            "midcap-growth": "Mid-Cap Growth Profile",
+            "microcap-flag": "Microcap Flag Profile",
+            "standard-equity": "Standard Equity Profile",
+            "microcap-experimental": "Microcap Experimental Profile",
+        }
         for pid, pm in self.profiles.items():
-            title = (
-                "Standard Equity Profile"
-                if pid == "standard-equity"
-                else "Microcap Experimental Profile"
-            )
+            title = title_map.get(pid, pid)
             lines.append(f"### {title} (`{pid}`)")
             lines.append(f"- Partial Scan: `{pm.partial_scan}` {pm.partial_reasons if pm.partial_reasons else ''}")
             lines.append(f"- Stage Pass Counts: `{pm.stage_pass_count}`")

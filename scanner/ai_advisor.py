@@ -15,11 +15,25 @@ from scanner.config.ai import (
     DEEPSEEK_TIMEOUT_SEC,
 )
 from scanner.market_regime import format_conflict_reasons_cn
-from scanner.models.profile import STANDARD_EQUITY_PROFILE
+from scanner.models.profile import (
+    EQUITY_PROFILES,
+    LARGE_CAP_VALUE_PROFILE,
+    MIDCAP_GROWTH_PROFILE,
+)
 from scanner.ranking import CandidateScore
 
 
+_AI_PROFILE_LABELS = {
+    LARGE_CAP_VALUE_PROFILE: "大市值核心低价区(≥$20B)",
+    MIDCAP_GROWTH_PROFILE: "中市值超级成长主升($2B~$15B)",
+}
+
 _AI_STRATEGY_LABELS = {
+    "large_cap_deep_value": "大市值核心低价区",
+    "large_cap_macd_div": "大市值水下MACD底背离",
+    "midcap_vcp_breakout": "中盘业绩VCP突破",
+    "midcap_rs_stage2_breakout": "中盘强RS主升突破",
+    "microcap_post_surge_flag": "微盘强势旗形",
     "quality_growth_trend": "价值成长趋势",
     "momentum_breakout": "主升新高突破",
     "trend_continuation": "趋势缩量延续",
@@ -29,6 +43,12 @@ _AI_STRATEGY_LABELS = {
 }
 
 _AI_SETUP_LABELS = {
+    "deep_value_ma200_reclaim": "深度低价区重站MA5",
+    "deep_value_reclaim": "深度低价区重站MA5",
+    "large_cap_macd_div": "大盘水下MACD底背离",
+    "vcp_stage2_breakout": "Stage 2波动收缩VCP突破",
+    "rs_stage2_breakout": "强相对强度Stage 2突破",
+    "microcap_post_surge_flag": "暴涨后缩量强势旗形",
     "rsi_div": "RSI底背离",
     "macd_div": "MACD底背离",
     "rsi_div+macd_div": "RSI+MACD双底背离",
@@ -42,6 +62,15 @@ _AI_SETUP_LABELS = {
 }
 
 _AI_EVIDENCE_LABELS = {
+    "drawdown_52w": "距52周高点回撤",
+    "dist_ma200_pct": "距MA200",
+    "min_rsi_10d": "近10日最低RSI",
+    "quality_floor": "市值与盈利质量底线",
+    "vcp_contraction": "VCP波动收敛",
+    "growth_pillars": "市值与业绩支柱",
+    "prior_surge_pct": "前脉冲涨幅",
+    "flag_vol_ratio": "旗形缩量比",
+    "gain_retention": "涨幅守住比例",
     "rsi_divergence": "RSI背离幅度",
     "macd_divergence": "MACD背离幅度",
     "dist_ma20_pct": "距MA20",
@@ -53,6 +82,7 @@ _AI_EVIDENCE_LABELS = {
     "squeeze_bars": "挤压天数",
     "squeeze_momentum": "挤压动量",
     "rel_strength_score": "相对强度",
+    "rel_strength_status": "相对强度状态",
     "rev_growth": "营收增速",
     "eps_growth": "EPS增速",
     "roe": "ROE",
@@ -439,15 +469,17 @@ def format_context_for_ai(
         lines.append("- 跨资产行情数据不足")
 
     lines.append("")
-    lines.append("【三、正常股确定性排名候选清单（已去重、已过大盘风控门禁）】")
+    lines.append("【三、主权益确定性排名候选清单（已按市值分层、已去重、已过大盘风控门禁；微盘观察区已隔离）】")
 
-    std_candidates = [c for c in candidates if c.profile_id == STANDARD_EQUITY_PROFILE]
+    std_candidates = [c for c in candidates if c.profile_id in EQUITY_PROFILES]
     std_candidates = std_candidates[:AI_MAX_STOCKS_CONTEXT]
 
     if not std_candidates:
         lines.append("- 当前无命中候选标的。")
     else:
         for idx, cand in enumerate(std_candidates, start=1):
+            prof_cn = _AI_PROFILE_LABELS.get(cand.profile_id, "")
+            prof_seg = f"分层={prof_cn} | " if prof_cn else ""
             strat_cn = _AI_STRATEGY_LABELS.get(cand.primary_strategy_id, cand.primary_strategy_id)
             setup_cn = _AI_SETUP_LABELS.get(cand.primary_setup_type, cand.primary_setup_type)
             hist_cn = "完整" if cand.history_quality == "full" else "部分（次新股）"
@@ -459,7 +491,7 @@ def format_context_for_ai(
             ev_parts = []
             for e in cand.evidence[:4]:
                 ev_label = _AI_EVIDENCE_LABELS.get(e.name, e.name)
-                if e.name == "dist_ma20_pct" and e.detail:
+                if e.name in ("dist_ma20_pct", "drawdown_52w", "dist_ma200_pct") and e.detail:
                     ev_parts.append(f"{ev_label}={e.detail}")
                 elif e.detail and e.name != "atr14":
                     ev_parts.append(f"{ev_label}={e.value} ({e.detail})")
@@ -467,7 +499,7 @@ def format_context_for_ai(
                     ev_parts.append(f"{ev_label}={e.value}")
             ev_txt = "；".join(ev_parts)
             lines.append(
-                f"{idx}. {cand.symbol} | 评分={cand.total_score:.1f} | "
+                f"{idx}. {cand.symbol} | {prof_seg}评分={cand.total_score:.1f} | "
                 f"策略={strat_cn}（{setup_cn}） | "
                 f"参考入场=${cand.entry_reference:.2f}, 结构失效位=${cand.invalidation_level:.2f}, "
                 f"初始止损=${cand.initial_stop:.2f} | "

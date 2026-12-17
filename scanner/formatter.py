@@ -2,7 +2,12 @@ import html as html_lib
 from typing import Any, Dict, List, Optional, Sequence
 
 from scanner.models.profile import (
+    EQUITY_PROFILES,
+    LARGE_CAP_VALUE_PROFILE,
     MICROCAP_EXPERIMENTAL_PROFILE,
+    MICROCAP_FLAG_PROFILE,
+    MICROCAP_PROFILES,
+    MIDCAP_GROWTH_PROFILE,
     STANDARD_EQUITY_PROFILE,
 )
 from scanner.orchestrator import ScanRunReport
@@ -18,6 +23,11 @@ from scanner.strategy_guide import (
 MAX_DISPLAY_PER_FAMILY = 5
 
 STRATEGY_SHORT_NAMES = {
+    "large_cap_deep_value": "大盘低价区",
+    "large_cap_macd_div": "大盘水下背离",
+    "midcap_vcp_breakout": "中盘VCP突破",
+    "midcap_rs_stage2_breakout": "中盘强RS突破",
+    "microcap_post_surge_flag": "微盘强势旗形",
     "quality_growth_trend": "价值成长",
     "momentum_breakout": "新高突破",
     "trend_continuation": "趋势延续",
@@ -26,12 +36,26 @@ STRATEGY_SHORT_NAMES = {
     "penny_base_ignition": "仙股起爆(实验)",
 }
 
+PROFILE_SHORT_BADGES = {
+    LARGE_CAP_VALUE_PROFILE: "🏛️ 大市值低价区",
+    MIDCAP_GROWTH_PROFILE: "🚀 中市值成长主升",
+    MICROCAP_FLAG_PROFILE: "⚠️ 微盘旗形观察",
+    STANDARD_EQUITY_PROFILE: "📈 标准权益池",
+    MICROCAP_EXPERIMENTAL_PROFILE: "⚠️ 仙股实验区",
+}
+
 ADJUSTMENT_MODE_LABELS = {
     "auto_adjusted": "前复权",
     "raw": "未复权",
 }
 
 SETUP_TYPE_LABELS = {
+    "deep_value_ma200_reclaim": "深度低价区重站 MA5",
+    "deep_value_reclaim": "深度低价区重站 MA5",
+    "large_cap_macd_div": "大盘水下 MACD 底背离",
+    "vcp_stage2_breakout": "Stage 2 波动收缩 VCP 突破",
+    "rs_stage2_breakout": "强相对强度 Stage 2 突破",
+    "microcap_post_surge_flag": "暴涨后缩量强势旗形",
     "rsi_div": "RSI 底背离",
     "macd_div": "MACD 底背离",
     "rsi_div+macd_div": "RSI + MACD 双底背离",
@@ -47,6 +71,11 @@ SETUP_TYPE_LABELS = {
 }
 
 STRATEGY_FAMILIES = {
+    "large_cap_deep_value": "large_cap_value",
+    "large_cap_macd_div": "large_cap_divergence",
+    "midcap_vcp_breakout": "midcap_vcp",
+    "midcap_rs_stage2_breakout": "midcap_stage2_breakout",
+    "microcap_post_surge_flag": "microcap_flag",
     "quality_growth_trend": "quality_growth",
     "momentum_breakout": "momentum_breakout",
     "trend_continuation": "trend_continuation",
@@ -56,6 +85,11 @@ STRATEGY_FAMILIES = {
 }
 
 STRATEGY_BRIEF_PURPOSE = {
+    "large_cap_deep_value": "市值 ≥ $20B 优质白马深跌 -15%~-35% 触及 MA200 超卖重站 MA5 + 现金流/利润率底线（全周期开放）",
+    "large_cap_macd_div": "市值 ≥ $20B 蓝筹水下 MACD 严格底背离企稳 + 盈利质量底线（全周期开放）",
+    "midcap_vcp_breakout": "市值 $2B~$15B 业绩/预期改善成长股 Stage 2 VCP 波动收缩突破（仅多头/偏热期放行）",
+    "midcap_rs_stage2_breakout": "市值 $2B~$15B 强相对强度（RS60/RS120）MA50 上行平台突破（仅多头/偏热期放行）",
+    "microcap_post_surge_flag": "市值 $50M~$300M（$0.20~$5.00）暴涨 ≥25% 后 3 日缩量横盘二次启动（独立高危观察区）",
     "quality_growth_trend": "基本面高成长 + Stage 2 趋势复利（原 CAN SLIM 价值成长）",
     "momentum_breakout": "主升趋势 52 周/历史新高放量突破",
     "trend_continuation": "上升趋势 MA20 向上缩量回踩（已关闭低效口袋支点）",
@@ -65,6 +99,15 @@ STRATEGY_BRIEF_PURPOSE = {
 }
 
 EVIDENCE_LABELS = {
+    "drawdown_52w": "距52周高点回撤",
+    "dist_ma200_pct": "距 MA200",
+    "min_rsi_10d": "近10日最低RSI",
+    "quality_floor": "市值与质量底线",
+    "vcp_contraction": "VCP 波动收敛",
+    "growth_pillars": "市值与业绩支柱",
+    "prior_surge_pct": "前脉冲涨幅",
+    "flag_vol_ratio": "旗形缩量比",
+    "gain_retention": "涨幅守住比例",
     "rsi_divergence": "RSI 背离幅度",
     "macd_divergence": "MACD 背离幅度",
     "dist_ma20_pct": "距 MA20",
@@ -96,6 +139,11 @@ def _format_stop_basis_cn(stop_basis: str) -> str:
     if not stop_basis:
         return ""
     s = stop_basis
+    s = s.replace("10d low - 1.0*ATR14 (hard -15% value floor)", "近10日低点 - 1.0×ATR14（-15% 长线宽止损底线）")
+    s = s.replace("MACD L2 low", "MACD 二次探底低点")
+    s = s.replace("VCP pivot low / MA20", "VCP 枢轴低点 / MA20")
+    s = s.replace("Breakout low / MA20", "突破低点 / MA20")
+    s = s.replace("Flag consolidation low", "旗形整理下沿")
     s = s.replace("Divergence V2/L2 low", "双底低点")
     s = s.replace("Breakout pivot / low", "突破颈线/低点")
     s = s.replace("Breakout pivot", "突破颈线")
@@ -107,6 +155,8 @@ def _format_stop_basis_cn(stop_basis: str) -> str:
     s = s.replace("/ midpoint", "/ 实体中轴")
     s = s.replace("/ -12% risk cap", "/ -12% 风控上限")
     s = s.replace("Hard -7% stop", "-7% 机械止损")
+    s = s.replace("hard -10%, ride MA50", "硬底线 -10%，沿 MA50 跟踪")
+    s = s.replace("hard -12% cap", "硬底线 -12%")
     s = s.replace("0.5*ATR14", "0.5×ATR14")
     s = s.replace("0.75*ATR14", "0.75×ATR14")
     s = s.replace("1.0*ATR14", "1.0×ATR14")
@@ -162,7 +212,10 @@ def _format_strategy_status_overview_html(report: ScanRunReport) -> str:
             mc_hit_counts[sid] = mc_hit_counts.get(sid, 0) + 1
 
     rows: List[str] = []
-    std_keys = [k for k in report.strategy_metadata.keys() if k != "penny_base_ignition"]
+    microcap_sids = {"penny_base_ignition", "microcap_post_surge_flag"}
+    std_keys = [k for k in report.strategy_metadata.keys() if k not in microcap_sids]
+    mc_keys = [k for k in report.strategy_metadata.keys() if k in microcap_sids]
+
     for idx, sid in enumerate(std_keys):
         bg = "#f8fafc" if idx % 2 == 1 else "#ffffff"
         name = STRATEGY_SHORT_NAMES.get(sid, sid)
@@ -198,9 +251,11 @@ def _format_strategy_status_overview_html(report: ScanRunReport) -> str:
             f"</tr>"
         )
 
-    # 仙股观察区状态行
+    # 微盘/仙股观察区状态行
+    mc_sid = mc_keys[0] if mc_keys else ("microcap_post_surge_flag" if report.is_three_tier else "penny_base_ignition")
+    mc_label = "微盘旗形观察区" if report.is_three_tier else "仙股观察区"
     mc_bg = "#fffbeb"
-    mc_purpose = STRATEGY_BRIEF_PURPOSE["penny_base_ignition"]
+    mc_purpose = STRATEGY_BRIEF_PURPOSE.get(mc_sid, "")
     if report.microcap_result is None:
         mc_badge = (
             "<span style='background-color:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;"
@@ -223,18 +278,22 @@ def _format_strategy_status_overview_html(report: ScanRunReport) -> str:
             )
     rows.append(
         f"<tr style='background-color:{mc_bg};'>"
-        f"<td style='padding:6px 10px;border:1px solid #fde68a;font-weight:700;color:#92400e;white-space:nowrap;'>仙股观察区</td>"
+        f"<td style='padding:6px 10px;border:1px solid #fde68a;font-weight:700;color:#92400e;white-space:nowrap;'>{mc_label}</td>"
         f"<td style='padding:6px 10px;border:1px solid #fde68a;'>{mc_badge}</td>"
         f"<td style='padding:6px 10px;border:1px solid #fde68a;color:#78350f;font-size:12px;'>{html_lib.escape(mc_purpose)}</td>"
         f"<td style='padding:6px 10px;border:1px solid #fde68a;white-space:nowrap;'>"
-        f"<a href='#appendix-penny_base_ignition' style='color:#b45309;text-decoration:none;font-size:11.5px;'>[📖 手册↓]</a></td>"
+        f"<a href='#appendix-{mc_sid.lower()}' style='color:#b45309;text-decoration:none;font-size:11.5px;'>[📖 手册↓]</a></td>"
         f"</tr>"
     )
 
+    overview_title = (
+        "📋 今日三层级策略运行状态一览（大市值低价区 + 中市值成长主升 + 微盘旗形观察区）"
+        if report.is_three_tier
+        else "📋 今日策略运行状态一览（5 大正常股策略族 + 仙股观察区）"
+    )
     return (
         "<div style='margin:16px 0 18px 0;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'>"
-        "<div style='font-size:14px;font-weight:700;color:#0f172a;margin-bottom:6px;'>"
-        "📋 今日策略运行状态一览（5 大正常股策略族 + 仙股观察区）</div>"
+        f"<div style='font-size:14px;font-weight:700;color:#0f172a;margin-bottom:6px;'>{overview_title}</div>"
         "<div style='overflow-x:auto;'>"
         "<table style='border-collapse:collapse;width:100%;font-size:12.5px;'>"
         "<thead><tr>"
@@ -248,14 +307,20 @@ def _format_strategy_status_overview_html(report: ScanRunReport) -> str:
     )
 
 
-def _validate_candidate_for_output(cand: CandidateScore, expected_profile: str) -> None:
+def _validate_candidate_for_output(cand: CandidateScore, expected_profile: Any) -> None:
     """
     严格校验 Formatter 输出契约：
     - 拒绝缺少 profile_id、evidence 或真实结构止损位的候选；
-    - 严禁把 microcap-experimental 候选混入 standard-equity 展示区；
+    - 严禁把微盘候选混入大/中盘正常股展示区；
     - Formatter 绝不再凭收盘价猜测止损位！
     """
-    if cand.profile_id != expected_profile:
+    if isinstance(expected_profile, (set, frozenset, tuple, list)):
+        if cand.profile_id not in expected_profile:
+            raise ValueError(
+                f"Formatter refused candidate '{cand.symbol}' with profile_id='{cand.profile_id}' "
+                f"in section allowing {sorted(expected_profile)}"
+            )
+    elif cand.profile_id != expected_profile:
         raise ValueError(
             f"Formatter refused candidate '{cand.symbol}' with profile_id='{cand.profile_id}' "
             f"in '{expected_profile}' section"
@@ -285,7 +350,26 @@ def _format_coverage_text(report: ScanRunReport) -> str:
         parts.append(
             f"Stage A 覆盖 {c.valid}/{c.expected}（数据失败 {c.data_failed}，预算未处理 {c.budget_unprocessed}）"
         )
-    if (
+    if report.is_three_tier:
+        if (
+            report.large_cap_result is not None
+            and report.large_cap_result.coverage is not None
+            and report.large_cap_result.coverage.expected > 0
+        ):
+            lc = report.large_cap_result.coverage
+            parts.append(
+                f"大市值 Stage B 覆盖 {lc.valid}/{lc.expected}（数据失败 {lc.data_failed}，预算未处理 {lc.budget_unprocessed}）"
+            )
+        if (
+            report.midcap_result is not None
+            and report.midcap_result.coverage is not None
+            and report.midcap_result.coverage.expected > 0
+        ):
+            mc = report.midcap_result.coverage
+            parts.append(
+                f"中市值 Stage B 覆盖 {mc.valid}/{mc.expected}（数据失败 {mc.data_failed}，预算未处理 {mc.budget_unprocessed}）"
+            )
+    elif (
         report.standard_result.coverage is not None
         and report.standard_result.coverage.expected > 0
     ):
@@ -304,7 +388,16 @@ def _format_partial_banner_html(report: ScanRunReport) -> str:
         reasons.append("Common Stage A failed (0 valid symbols)")
     elif report.common_partial:
         reasons.append("Common Stage A incomplete")
-    if report.standard_result.partial or report.standard_result.status != "complete":
+    if report.is_three_tier:
+        if report.large_cap_result and (
+            report.large_cap_result.partial or report.large_cap_result.status != "complete"
+        ):
+            reasons.extend(report.large_cap_result.partial_reasons or ("Large-Cap profile partial",))
+        if report.midcap_result and (
+            report.midcap_result.partial or report.midcap_result.status != "complete"
+        ):
+            reasons.extend(report.midcap_result.partial_reasons or ("Mid-Cap profile partial",))
+    elif report.standard_result.partial or report.standard_result.status != "complete":
         reasons.extend(report.standard_result.partial_reasons or ("Standard profile partial",))
     if report.microcap_result and (
         report.microcap_result.partial or report.microcap_result.status != "complete"
@@ -375,31 +468,53 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
         )
 
     regime_id = ctx.regime_id if ctx else "unknown"
-    if regime_id == "bull_attack":
-        gate_note = "多头进攻：5 个正常股策略族全部放行"
-    elif regime_id == "overbought_caution":
-        gate_note = "偏热警戒：屏蔽 TTM 挤压，放行成长 / 突破 / 回踩 / 背离"
-    elif regime_id == "bear_defensive":
-        gate_note = "弱势防守：屏蔽进攻与趋势策略，仅放行 MACD 水下底背离"
-    elif regime_id == "unknown":
-        gate_note = "状态未知：屏蔽追高突破与 TTM 挤压，保留防御性观察"
+    if report.is_three_tier:
+        if regime_id == "bull_attack":
+            gate_note = "多头进攻：大市值低价区 + 中市值成长主升全线放行"
+        elif regime_id == "overbought_caution":
+            gate_note = "偏热警戒：大市值低价区 + 中市值成长主升放行（控制仓位防追高）"
+        elif regime_id == "bear_defensive":
+            gate_note = "弱势防守：关闭中市值突破策略，仅放行大市值深度低价区与水下背离"
+        elif regime_id == "unknown":
+            gate_note = "状态未知：关闭中市值突破策略，仅放行大市值低价区防御观察"
+        else:
+            gate_note = "回踩洗盘：关闭中市值突破策略，仅放行大市值合理低价区"
     else:
-        gate_note = "回踩洗盘：屏蔽追高突破与 TTM 挤压，放行成长 / 回踩 / 背离"
+        if regime_id == "bull_attack":
+            gate_note = "多头进攻：5 个正常股策略族全部放行"
+        elif regime_id == "overbought_caution":
+            gate_note = "偏热警戒：屏蔽 TTM 挤压，放行成长 / 突破 / 回踩 / 背离"
+        elif regime_id == "bear_defensive":
+            gate_note = "弱势防守：屏蔽进攻与趋势策略，仅放行 MACD 水下底背离"
+        elif regime_id == "unknown":
+            gate_note = "状态未知：屏蔽追高突破与 TTM 挤压，保留防御性观察"
+        else:
+            gate_note = "回踩洗盘：屏蔽追高突破与 TTM 挤压，放行成长 / 回踩 / 背离"
 
     top_picks = report.standard_candidates[:5]
+    expected_top_profiles = EQUITY_PROFILES if report.is_three_tier else STANDARD_EQUITY_PROFILE
     picks_html_list: List[str] = []
     for cand in top_picks:
-        _validate_candidate_for_output(cand, STANDARD_EQUITY_PROFILE)
+        _validate_candidate_for_output(cand, expected_top_profiles)
         labels = [STRATEGY_SHORT_NAMES.get(s, s) for s in cand.matched_strategy_ids]
+        prof_prefix = ""
+        if report.is_three_tier:
+            prof_tag = PROFILE_SHORT_BADGES.get(cand.profile_id, "")
+            if prof_tag:
+                prof_prefix = (
+                    f"<span style='background-color:#f1f5f9;color:#334155;border:1px solid #cbd5e1;"
+                    f"font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:4px;margin-right:4px;'>"
+                    f"{html_lib.escape(prof_tag)}</span>"
+                )
         if len(cand.matched_families) >= 2:
             badge = (
-                f"<span style='background-color:#fee2e2;color:#dc2626;border:1px solid #fca5a5;"
+                f"{prof_prefix}<span style='background-color:#fee2e2;color:#dc2626;border:1px solid #fca5a5;"
                 f"font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;'>"
                 f"🔥 {len(cand.matched_families)}族共振: {' + '.join(labels)}</span>"
             )
         else:
             badge = (
-                f"<span style='background-color:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;"
+                f"{prof_prefix}<span style='background-color:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;"
                 f"font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;'>"
                 f"🎯 {labels[0]} ({cand.total_score:.1f}分)</span>"
             )
@@ -468,7 +583,24 @@ def _format_executive_summary_html(report: ScanRunReport) -> str:
         ):
             c = report.common_coverage
             cov_parts.append(f"Stage A {c.valid}/{c.expected}（质量门禁剔除 {c.data_failed} 只）")
-        if (
+        if report.is_three_tier:
+            if (
+                report.large_cap_result is not None
+                and report.large_cap_result.coverage is not None
+                and report.large_cap_result.coverage.expected > 0
+                and report.large_cap_result.coverage.data_failed > 0
+            ):
+                lc = report.large_cap_result.coverage
+                cov_parts.append(f"大市值 Stage B {lc.valid}/{lc.expected}（质量门禁剔除 {lc.data_failed} 只）")
+            if (
+                report.midcap_result is not None
+                and report.midcap_result.coverage is not None
+                and report.midcap_result.coverage.expected > 0
+                and report.midcap_result.coverage.data_failed > 0
+            ):
+                mc = report.midcap_result.coverage
+                cov_parts.append(f"中市值 Stage B {mc.valid}/{mc.expected}（质量门禁剔除 {mc.data_failed} 只）")
+        elif (
             report.standard_result.coverage is not None
             and report.standard_result.coverage.expected > 0
             and report.standard_result.coverage.data_failed > 0
@@ -641,42 +773,102 @@ def format_report_text(
             lines.append(txt)
             lines.append("")
 
-    lines.append("【Standard Equity Profile 确定性排名候选】")
-    lines.append("-" * 70)
-    if not report.standard_candidates:
-        if report.is_failed:
-            lines.append("❌ 扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。")
-        elif report.is_partial:
-            lines.append("⚠️ 扫描不完整（Partial），已采集样本无命中候选。")
-        else:
-            lines.append("当前交易日无符合 Standard Equity 策略与风控门禁的标的。")
-    else:
-        for idx, cand in enumerate(report.standard_candidates, start=1):
-            _validate_candidate_for_output(cand, STANDARD_EQUITY_PROFILE)
-            ev_tag = (
-                f" | Event={cand.event_status}"
-                if cand.event_status != "not_required"
-                else ""
-            )
-            lines.append(
-                f"{idx:2d}. {cand.symbol:6s} | Score={cand.total_score:5.1f} | "
-                f"{cand.primary_strategy_id}({cand.primary_setup_type}) | "
-                f"Entry=${cand.entry_reference:.2f} | Inval=${cand.invalidation_level:.2f} | "
-                f"Stop=${cand.initial_stop:.2f} ({cand.stop_basis}) | Hist={cand.history_quality}{ev_tag}"
-            )
-            lines.append(f"    Evidence: {_format_evidence_summary(cand)}")
+    if report.is_three_tier:
+        def _append_equity_section_text(
+            title: str,
+            candidates: Sequence[CandidateScore],
+            expected_prof: str,
+            empty_msg: str,
+        ) -> None:
+            lines.append(title)
+            lines.append("-" * 70)
+            if not candidates:
+                if report.is_failed:
+                    lines.append("❌ 扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。")
+                elif report.is_partial:
+                    lines.append("⚠️ 扫描不完整（Partial），已采集样本无命中候选。")
+                else:
+                    lines.append(empty_msg)
+                return
+            for idx, cand in enumerate(candidates, start=1):
+                _validate_candidate_for_output(cand, expected_prof)
+                ev_tag = (
+                    f" | Event={cand.event_status}"
+                    if cand.event_status != "not_required"
+                    else ""
+                )
+                lines.append(
+                    f"{idx:2d}. {cand.symbol:6s} | Score={cand.total_score:5.1f} | "
+                    f"{cand.primary_strategy_id}({cand.primary_setup_type}) | "
+                    f"Entry=${cand.entry_reference:.2f} | Inval=${cand.invalidation_level:.2f} | "
+                    f"Stop=${cand.initial_stop:.2f} ({cand.stop_basis}) | Hist={cand.history_quality}{ev_tag}"
+                )
+                lines.append(f"    Evidence: {_format_evidence_summary(cand)}")
 
-    # 独立展示实验性 Microcap 附录（绝不混入 Standard）
+        _append_equity_section_text(
+            "【Profile 1：大市值核心低价区（≥ $20B · 长线布局）】",
+            report.large_cap_candidates,
+            LARGE_CAP_VALUE_PROFILE,
+            "当前交易日大市值股票池无满足深度低价区/水下背离与质量底线的标的。",
+        )
+        lines.append("")
+        regime_id = report.market_context.regime_id if report.market_context else "unknown"
+        mid_empty = (
+            "当前大盘处于非多头趋势期（回踩/防守），中市值突破策略已由风控门禁自动关闭。"
+            if regime_id not in ("bull_attack", "overbought_caution")
+            else "当前交易日中市值股票池无满足业绩改善与 Stage 2 VCP/强RS突破条件的标的。"
+        )
+        _append_equity_section_text(
+            "【Profile 2：中市值超级成长主升期（$2B ~ $15B · 右侧趋势）】",
+            report.midcap_candidates,
+            MIDCAP_GROWTH_PROFILE,
+            mid_empty,
+        )
+    else:
+        lines.append("【Standard Equity Profile 确定性排名候选】")
+        lines.append("-" * 70)
+        if not report.standard_candidates:
+            if report.is_failed:
+                lines.append("❌ 扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。")
+            elif report.is_partial:
+                lines.append("⚠️ 扫描不完整（Partial），已采集样本无命中候选。")
+            else:
+                lines.append("当前交易日无符合 Standard Equity 策略与风控门禁的标的。")
+        else:
+            for idx, cand in enumerate(report.standard_candidates, start=1):
+                _validate_candidate_for_output(cand, STANDARD_EQUITY_PROFILE)
+                ev_tag = (
+                    f" | Event={cand.event_status}"
+                    if cand.event_status != "not_required"
+                    else ""
+                )
+                lines.append(
+                    f"{idx:2d}. {cand.symbol:6s} | Score={cand.total_score:5.1f} | "
+                    f"{cand.primary_strategy_id}({cand.primary_setup_type}) | "
+                    f"Entry=${cand.entry_reference:.2f} | Inval=${cand.invalidation_level:.2f} | "
+                    f"Stop=${cand.initial_stop:.2f} ({cand.stop_basis}) | Hist={cand.history_quality}{ev_tag}"
+                )
+                lines.append(f"    Evidence: {_format_evidence_summary(cand)}")
+
+    # 独立展示微盘/仙股观察附录（绝不混入大中盘主池）
     if report.microcap_result is not None:
+        mc_expected_prof = (
+            MICROCAP_FLAG_PROFILE if report.is_three_tier else MICROCAP_EXPERIMENTAL_PROFILE
+        )
+        mc_header = (
+            "【⚠️ Profile 3：微盘强势旗形观察区（$50M ~ $300M · 独立高危附录）】"
+            if report.is_three_tier
+            else "【⚠️ Microcap Experimental Appendix（独立隔离实验区，默认关闭）】"
+        )
         lines.append("")
         lines.append("=" * 70)
-        lines.append("【⚠️ Microcap Experimental Appendix（独立隔离实验区，默认关闭）】")
+        lines.append(mc_header)
         lines.append("-" * 70)
         if not report.microcap_candidates:
-            lines.append("实验分支无通过 Fail-Closed 风险校验且满足策略的标的。")
+            lines.append("观察区暂无满足微盘策略与风控门禁条件的标的。")
         else:
             for idx, cand in enumerate(report.microcap_candidates, start=1):
-                _validate_candidate_for_output(cand, MICROCAP_EXPERIMENTAL_PROFILE)
+                _validate_candidate_for_output(cand, mc_expected_prof)
                 lines.append(
                     f"{idx:2d}. {cand.symbol:6s} | Score={cand.total_score:5.1f} | "
                     f"Entry=${cand.entry_reference:.3f} | Inval=${cand.invalidation_level:.3f} | "
@@ -722,53 +914,137 @@ def format_report_html(
     if status_overview:
         parts.append(status_overview)
 
-    # 正常股主候选表（按策略族与综合排名清晰分区）
-    parts.append(
-        "<h3 style='color:#0f172a;margin-top:20px;border-bottom:2px solid #2563eb;padding-bottom:6px;'>"
-        "📈 正常股确定性排序候选池（Top N）</h3>"
-    )
-    if not report.standard_candidates:
-        if report.is_failed:
-            parts.append(
-                "<p style='color:#991b1b;font-weight:700;font-size:13px;'>"
-                "❌ 本次扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。</p>"
-            )
-        elif report.is_partial:
-            parts.append(
-                "<p style='color:#991b1b;font-weight:600;font-size:13px;'>"
-                "⚠️ 本次扫描不完整（Partial Scan），当前已采集样本中暂无命中候选。</p>"
-            )
+    # 主权益候选表（三层级模式分大市值/中市值两块独立展示；旧模式保持正常股单表）
+    if report.is_three_tier:
+        # Profile 1: 大市值核心低价区
+        parts.append(
+            "<h3 style='color:#1e3a8a;margin-top:20px;border-bottom:2px solid #2563eb;padding-bottom:6px;'>"
+            "🏛️ Profile 1：大市值核心低价区（≥ $20B · 质量底线 + 长线布局）</h3>"
+        )
+        if not report.large_cap_candidates:
+            if report.is_failed:
+                parts.append(
+                    "<p style='color:#991b1b;font-weight:700;font-size:13px;'>"
+                    "❌ 本次扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。</p>"
+                )
+            elif report.is_partial:
+                parts.append(
+                    "<p style='color:#991b1b;font-weight:600;font-size:13px;'>"
+                    "⚠️ 本次扫描不完整（Partial Scan），当前大市值样本中暂无命中候选。</p>"
+                )
+            else:
+                parts.append(
+                    "<p style='color:#64748b;font-style:italic;font-size:13px;'>"
+                    "当前交易日大市值股票池（≥ $20B）暂无同时满足深度低价区/水下背离与盈利质量底线的标的。</p>"
+                )
         else:
             parts.append(
-                "<p style='color:#64748b;font-style:italic;font-size:13px;'>"
-                "当前交易日无通过全部活跃策略与大盘风控门禁的正常股候选标的。</p>"
+                _format_candidates_table_html(
+                    report.large_cap_candidates,
+                    LARGE_CAP_VALUE_PROFILE,
+                    accent_color="#1d4ed8",
+                )
+            )
+
+        # Profile 2: 中市值超级成长主升期
+        parts.append(
+            "<h3 style='color:#065f46;margin-top:22px;border-bottom:2px solid #059669;padding-bottom:6px;'>"
+            "🚀 Profile 2：中市值超级成长主升期（$2B ~ $15B · 业绩改善 + 右侧趋势）</h3>"
+        )
+        regime_id = report.market_context.regime_id if report.market_context else "unknown"
+        if not report.midcap_candidates:
+            if report.is_failed:
+                parts.append(
+                    "<p style='color:#991b1b;font-weight:700;font-size:13px;'>"
+                    "❌ 本次扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。</p>"
+                )
+            elif regime_id not in ("bull_attack", "overbought_caution"):
+                parts.append(
+                    "<p style='color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;"
+                    "padding:8px 12px;font-size:12.5px;'>"
+                    "⛔ <b>大盘风控门禁已自动关闭中市值突破策略：</b>当前大盘处于非多头趋势期，暂停高 Beta 中盘成长右侧追涨，避免假突破回撤。</p>"
+                )
+            elif report.is_partial:
+                parts.append(
+                    "<p style='color:#991b1b;font-weight:600;font-size:13px;'>"
+                    "⚠️ 本次扫描不完整（Partial Scan），当前中市值样本中暂无命中候选。</p>"
+                )
+            else:
+                parts.append(
+                    "<p style='color:#64748b;font-style:italic;font-size:13px;'>"
+                    "当前交易日中市值成长池（$2B ~ $15B）暂无同时满足业绩改善与 VCP/强RS 突破条件的标的。</p>"
+                )
+        else:
+            parts.append(
+                _format_candidates_table_html(
+                    report.midcap_candidates,
+                    MIDCAP_GROWTH_PROFILE,
+                    accent_color="#047857",
+                )
             )
     else:
-        parts.append(_format_candidates_table_html(report.standard_candidates, STANDARD_EQUITY_PROFILE))
-
-    # 独立 Microcap Experimental 附录（仙股观察区，与正常股严格隔离）
-    if report.microcap_result is not None:
-        if report.microcap_advisory_mode:
-            mc_desc = (
-                "本区为微盘仙股纯技术形态观察清单（$0.20~$5.00，成交额 ≥ $20 万），"
-                "<b>未接入实时买卖价差、增发稀释与停牌风控数据</b>，严禁与正常股混排或重仓操作，介入前请务必人工核查盘口与公告。"
-            )
-            mc_empty_msg = "本轮仙股观察区暂无满足低位窄箱放量起爆条件的标的。"
+        parts.append(
+            "<h3 style='color:#0f172a;margin-top:20px;border-bottom:2px solid #2563eb;padding-bottom:6px;'>"
+            "📈 正常股确定性排序候选池（Top N）</h3>"
+        )
+        if not report.standard_candidates:
+            if report.is_failed:
+                parts.append(
+                    "<p style='color:#991b1b;font-weight:700;font-size:13px;'>"
+                    "❌ 本次扫描失败（Scan Failed）：未获取有效标的日线，无法产出候选列表。</p>"
+                )
+            elif report.is_partial:
+                parts.append(
+                    "<p style='color:#991b1b;font-weight:600;font-size:13px;'>"
+                    "⚠️ 本次扫描不完整（Partial Scan），当前已采集样本中暂无命中候选。</p>"
+                )
+            else:
+                parts.append(
+                    "<p style='color:#64748b;font-style:italic;font-size:13px;'>"
+                    "当前交易日无通过全部活跃策略与大盘风控门禁的正常股候选标的。</p>"
+                )
         else:
-            mc_desc = "仅包含通过 Fail-Closed 风险审查的微盘实验标的，严禁与正常股混排或共用风控参数。"
-            mc_empty_msg = "本轮无通过 Fail-Closed 风险校验且满足实验条件的微盘标的。"
+            parts.append(_format_candidates_table_html(report.standard_candidates, STANDARD_EQUITY_PROFILE))
+
+    # 独立 Microcap 附录（与大中盘严格物理隔离）
+    if report.microcap_result is not None:
+        mc_expected_prof = (
+            MICROCAP_FLAG_PROFILE if report.is_three_tier else MICROCAP_EXPERIMENTAL_PROFILE
+        )
+        if report.is_three_tier:
+            mc_title = "⚠️ Profile 3：微盘强势旗形观察区（$50M ~ $300M · 独立高危附录）"
+            if report.microcap_advisory_mode:
+                mc_desc = (
+                    "本区为微盘强势旗形纯技术观察清单（市值 $50M~$300M，股价 $0.20~$5.00，成交额 ≥ $20 万，严禁抄底弱势仙股），"
+                    "<b>未接入实时买卖价差、增发稀释与停牌风控数据</b>，严禁与大中盘主池混排或重仓操作，介入前请务必人工核查盘口与公告。"
+                )
+                mc_empty_msg = "本轮微盘观察区暂无满足“暴涨 ≥25% 后 3 日缩量旗形二次启动”条件的标的。"
+            else:
+                mc_desc = "仅包含通过 Fail-Closed 风险审查的微盘强势旗形标的，严禁与大中盘主池混排或共用风控参数。"
+                mc_empty_msg = "本轮无通过 Fail-Closed 风险校验且满足微盘强势旗形条件的标的。"
+        else:
+            mc_title = "⚠️ 仙股观察区（Microcap Experimental Appendix · 独立隔离）"
+            if report.microcap_advisory_mode:
+                mc_desc = (
+                    "本区为微盘仙股纯技术形态观察清单（$0.20~$5.00，成交额 ≥ $20 万），"
+                    "<b>未接入实时买卖价差、增发稀释与停牌风控数据</b>，严禁与正常股混排或重仓操作，介入前请务必人工核查盘口与公告。"
+                )
+                mc_empty_msg = "本轮仙股观察区暂无满足低位窄箱放量起爆条件的标的。"
+            else:
+                mc_desc = "仅包含通过 Fail-Closed 风险审查的微盘实验标的，严禁与正常股混排或共用风控参数。"
+                mc_empty_msg = "本轮无通过 Fail-Closed 风险校验且满足实验条件的微盘标的。"
 
         parts.append(
             "<div style='margin-top:28px;padding:14px 16px;background-color:#fffbeb;"
             "border:1px solid #f59e0b;border-left:6px solid #d97706;border-radius:8px;'>"
-            "<h3 style='color:#92400e;margin:0 0 8px 0;'>⚠️ 仙股观察区（Microcap Experimental Appendix · 独立隔离）</h3>"
+            f"<h3 style='color:#92400e;margin:0 0 8px 0;'>{mc_title}</h3>"
             f"<p style='color:#78350f;font-size:12px;margin:0 0 10px 0;'>{mc_desc}</p>"
         )
         if report.microcap_candidates:
             parts.append(
                 _format_candidates_table_html(
                     report.microcap_candidates,
-                    MICROCAP_EXPERIMENTAL_PROFILE,
+                    mc_expected_prof,
                     accent_color="#92400e",
                 )
             )

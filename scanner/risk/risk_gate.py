@@ -3,7 +3,7 @@ from typing import Dict, List, Mapping, Optional, Set, Tuple
 
 from scanner.models.decision import StrategyDecision
 from scanner.models.market_context import MarketContext, RegimeId
-from scanner.models.profile import STANDARD_EQUITY_PROFILE
+from scanner.models.profile import EQUITY_PROFILES
 from scanner.models.setup import EventSnapshot, FundamentalSnapshot
 from scanner.session_calendar import CompletedSessionResolver
 
@@ -13,14 +13,23 @@ EVENT_SENSITIVE_FAMILIES: frozenset[str] = frozenset(
     {
         "volatility_expansion",
         "momentum_breakout",
+        "midcap_vcp",
+        "midcap_stage2_breakout",
     }
 )
 
 
-# 按 Regime 定义允许放行的 standard-equity 策略族
+# 按 Regime 定义允许放行的主权益策略族：
+# - 大市值低价区（large_cap_value / large_cap_divergence）全周期开放，弱势回调期尤为有效；
+# - 中市值成长突破（midcap_vcp / midcap_stage2_breakout）仅在 bull_attack / overbought_caution 放行，
+#   在 pullback_accumulation / bear_defensive / unknown 强制关闭以防高 Beta 假突破回撤。
 ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
     "bull_attack": frozenset(
         {
+            "large_cap_value",
+            "large_cap_divergence",
+            "midcap_vcp",
+            "midcap_stage2_breakout",
             "quality_growth",
             "momentum_breakout",
             "trend_continuation",
@@ -30,6 +39,10 @@ ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
     ),
     "overbought_caution": frozenset(
         {
+            "large_cap_value",
+            "large_cap_divergence",
+            "midcap_vcp",
+            "midcap_stage2_breakout",
             "quality_growth",
             "momentum_breakout",
             "trend_continuation",
@@ -38,15 +51,25 @@ ALLOWED_FAMILIES_BY_REGIME: Dict[RegimeId, frozenset[str]] = {
     ),
     "pullback_accumulation": frozenset(
         {
+            "large_cap_value",
+            "large_cap_divergence",
             "quality_growth",
             "trend_continuation",
             "mean_reversion",
         }
     ),
-    # 熊市/恐慌防守期：关闭突破与进攻策略，仅允许高流动性超跌均值回归
-    "bear_defensive": frozenset({"mean_reversion"}),
+    # 熊市/恐慌防守期：关闭中盘突破与进攻策略，仅允许大市值深度低价区与高流动性超跌均值回归
+    "bear_defensive": frozenset(
+        {
+            "large_cap_value",
+            "large_cap_divergence",
+            "mean_reversion",
+        }
+    ),
     "unknown": frozenset(
         {
+            "large_cap_value",
+            "large_cap_divergence",
             "quality_growth",
             "trend_continuation",
             "mean_reversion",
@@ -117,7 +140,7 @@ class StandardRiskGate:
         rejected: List[StrategyDecision] = []
 
         for d in decisions:
-            if d.profile_id != STANDARD_EQUITY_PROFILE:
+            if d.profile_id not in EQUITY_PROFILES:
                 raise ValueError(
                     f"StandardRiskGate refused decision with profile_id={d.profile_id}"
                 )
